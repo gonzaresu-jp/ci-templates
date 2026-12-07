@@ -1,0 +1,27 @@
+# gitleaks configuration for ci-templates (shared by all callers).
+#
+# This file extends the gitleaks default ruleset. The allowlist is
+# intentionally EMPTY in v1: do not add entries here to silence a finding
+# from one specific project. Per-project false positives belong in that
+# project's own .gitleaksignore / config, with a written reason.
+#
+# Any allowlist entry added here MUST carry a comment explaining:
+#   - what the matched string is,
+#   - why it is not a secret,
+#   - which finding/review motivated the entry.
+# Entries without a reason comment are removed in review (spec section 8).
+
+title = "ci-templates shared gitleaks config"
+
+[extend]
+# Use the built-in default ruleset as the base.
+useDefault = true
+
+[allowlist]
+description = "Shared allowlist (empty by default; see header for the rules)"
+# Example shape only — do not uncomment without a reason comment:
+# regexes = [
+#   '''example-public-test-fixture-key''',
+# ]
+paths = []
+stopwords = []

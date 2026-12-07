@@ -1,0 +1,21 @@
+# zizmor configuration for ci-templates.
+#
+# Used in two places:
+#   - hygiene.yml audits *caller* repositories' workflows with this config
+#   - selftest.yml audits ci-templates' own workflows with this config
+#
+# Policy (spec section 9): every third-party action must be pinned by full
+# commit SHA, EXCEPT references to ci-templates itself, which are pinned
+# by the release tag (@v1) on purpose — the tag is the versioning contract
+# for callers, and the same exception applies to ci-templates' internal
+# references to its own composite actions.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # Default: require full commit-hash pinning for everything.
+        "*": hash-pin
+        # Exception: ci-templates' own actions/workflows may use the
+        # release tag (ref-pin), e.g. gonzaresu-jp/ci-templates/actions/*@v1.
+        "gonzaresu-jp/ci-templates": ref-pin
+        "gonzaresu-jp/ci-templates/*": ref-pin

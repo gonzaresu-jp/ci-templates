@@ -1,0 +1,21 @@
+# Example caller stub: minimal form (all defaults).
+# Copy to .github/workflows/security.yml in the caller repository.
+name: security
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly deep run: Monday 03:36 JST (Sunday 18:36 UTC).
+    # Stagger this per project so weekly runs do not collide.
+    - cron: '36 18 * * 0'
+permissions:
+  contents: read
+jobs:
+  security:
+    uses: gonzaresu-jp/ci-templates/.github/workflows/security.yml@v1
+    with:
+      profile: auto
+      fail-on: none
+    permissions:
+      contents: read

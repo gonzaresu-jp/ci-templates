@@ -1,0 +1,151 @@
+name: security-java
+
+# Reusable workflow: Java SAST profile, minimal configuration (spec 6.2).
+# - Public caller repository: SAST is skipped (CodeQL default setup covers it).
+# - Private caller repository: Semgrep CE with p/java. No build is performed.
+# Findings never fail this job; the summary job applies fail-on (spec 8).
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: fast | deep (decided by the entry workflow's detect job)
+        type: string
+        required: false
+        default: fast
+      paths-ignore:
+        description: Comma-separated paths/globs to exclude from scanning
+        type: string
+        required: false
+        default: ''
+      semgrep-config-extra:
+        description: Additional Semgrep config (registry pack, URL or local path)
+        type: string
+        required: false
+        default: ''
+    outputs:
+      total:
+        description: Total findings in this profile's SARIF files
+        value: ${{ jobs.scan.outputs.total }}
+      new:
+        description: New findings (fast PR = baseline-scoped total; deep = baseline diff; otherwise 0)
+        value: ${{ jobs.scan.outputs.new }}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: java
+    runs-on: ubuntu-latest
+    outputs:
+      total: ${{ steps.count.outputs.total }}
+      new: ${{ steps.count.outputs.new }}
+    steps:
+      - name: Gate on repository visibility
+        id: gate
+        env:
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "$IS_PRIVATE" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Public repository: Java SAST is covered by CodeQL default setup; skipping Semgrep."
+          fi
+
+      - name: Checkout caller repository
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # ci-templates' own composite actions are referenced by full repository
+      # path at the release tag (v1); local paths do not resolve across repos.
+      - name: Setup Semgrep
+        if: steps.gate.outputs.run == 'true'
+        uses: gonzaresu-jp/ci-templates/actions/setup-semgrep@v1
+
+      - name: Run Semgrep (Java)
+        if: steps.gate.outputs.run == 'true'
+        env:
+          MODE: ${{ inputs.mode }}
+          PATHS_IGNORE: ${{ inputs.paths-ignore }}
+          CONFIG_EXTRA: ${{ inputs.semgrep-config-extra }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p sarif-out
+          args=(--metrics=off --sarif --output sarif-out/semgrep-java.sarif)
+          args+=(--config p/java)
+          if [ -n "$CONFIG_EXTRA" ]; then
+            args+=(--config "$CONFIG_EXTRA")
+          fi
+          if [ -n "$PATHS_IGNORE" ]; then
+            IFS=',' read -ra items <<< "$PATHS_IGNORE"
+            for item in "${items[@]}"; do
+              [ -n "$item" ] && args+=(--exclude "$item")
+            done
+          fi
+          if [ "$MODE" = "fast" ] && [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+            args+=(--baseline-commit "$BASE_SHA")
+          fi
+          semgrep scan "${args[@]}" . || true
+
+      - name: Baseline comparison (deep only)
+        id: baseline
+        if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true' && hashFiles('sarif-out/semgrep-java.sarif') != ''
+        uses: gonzaresu-jp/ci-templates/actions/sarif-baseline@v1
+        with:
+          current-sarif: sarif-out/semgrep-java.sarif
+          artifact-name-prefix: security-sarif-java-
+
+      - name: Collect new-findings report
+        if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true'
+        run: |
+          if [ -f sarif-new-findings.json ]; then
+            cp sarif-new-findings.json sarif-out/new-findings-java.json
+          fi
+
+      - name: Count findings
+        id: count
+        env:
+          MODE: ${{ inputs.mode }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASELINE_NEW: ${{ steps.baseline.outputs.new-count }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          total = 0
+          for path in glob.glob('sarif-out/*.sarif'):
+              try:
+                  with open(path, encoding='utf-8') as fh:
+                      data = json.load(fh)
+                  total += sum(len(run.get('results', [])) for run in data.get('runs', []))
+              except Exception:
+                  pass
+          mode = os.environ.get('MODE', 'fast')
+          event = os.environ.get('EVENT_NAME', '')
+          baseline_new = os.environ.get('BASELINE_NEW', '')
+          if mode == 'deep':
+              new = int(baseline_new) if baseline_new.isdigit() else 0
+              retention = '30'
+          elif event == 'pull_request':
+              new = total
+              retention = '7'
+          else:
+              new = 0
+              retention = '7'
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
+              fh.write(f"total={total}\nnew={new}\nretention={retention}\n")
+          print(f"java: total={total} new={new}")
+          PY
+
+      - name: Upload SARIF artifact
+        if: steps.gate.outputs.run == 'true'
+        uses: gonzaresu-jp/ci-templates/actions/upload-sarif-artifact@v1
+        with:
+          name: security-sarif-java-${{ github.sha }}
+          path: sarif-out
+          retention-days: ${{ steps.count.outputs.retention || '7' }}

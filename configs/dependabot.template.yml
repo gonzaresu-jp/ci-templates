@@ -1,0 +1,41 @@
+# Dependabot configuration TEMPLATE for caller projects.
+#
+# Copy this file to `.github/dependabot.yml` in your repository and keep
+# only the ecosystems you actually use. ci-templates does not install this
+# for you: Dependabot is a GitHub-side feature, and the template only
+# distributes the configuration (spec section 6.1).
+#
+# Recommended operation (spec section 10 / docs/ADOPTION.md):
+#   - Enable "Dependabot alerts" in repository settings (free, also for
+#     private repositories).
+#   - Leave "Dependabot security updates" (automatic fix PRs) to your own
+#     project's policy; ci-templates does not prescribe it.
+
+version: 2
+updates:
+  # GitHub Actions used by the caller stub and any project workflows.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # --- Uncomment and adjust per project ---------------------------------
+  # - package-ecosystem: "npm"        # js-ts projects
+  #   directory: "/"
+  #   schedule:
+  #     interval: "weekly"
+  #
+  # - package-ecosystem: "nuget"      # csharp projects
+  #   directory: "/"
+  #   schedule:
+  #     interval: "weekly"
+  #
+  # - package-ecosystem: "pip"        # python projects
+  #   directory: "/"
+  #   schedule:
+  #     interval: "weekly"
+  #
+  # - package-ecosystem: "gradle"     # java projects (or "maven")
+  #   directory: "/"
+  #   schedule:
+  #     interval: "weekly"

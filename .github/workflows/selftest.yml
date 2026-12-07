@@ -1,0 +1,52 @@
+name: selftest
+
+# ci-templates' own CI (spec section 9): lint this repository's workflows
+# and dogfood the entry workflow against this repository itself.
+# This repository is public, so SAST inside the profiles is skipped and
+# CodeQL default setup (enabled in repository settings) covers it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint own workflows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned tools (actionlint, zizmor)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.9/actionlint_1.7.9_linux_amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/bin" actionlint
+          python3 -m pip install --user "zizmor==1.33.1"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: actionlint
+        run: actionlint
+
+      - name: zizmor (own workflows, shared config)
+        run: |
+          zizmor \
+            --persona=regular \
+            --config configs/zizmor.yml \
+            .github/workflows
+
+  smoke:
+    name: smoke (dogfooding security.yml)
+    uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    with:
+      profile: auto
+      fail-on: none
+    permissions:
+      contents: read

@@ -1,0 +1,160 @@
+name: hygiene
+
+# Reusable workflow: language-independent CI hygiene (spec section 6.1).
+# Runs for every caller, public or private:
+#   - gitleaks  : secret scanning (binary install, pinned; the gitleaks
+#                 *action* is not used because it carries its own EULA,
+#                 while the gitleaks binary is MIT-licensed OSS)
+#   - actionlint: workflow YAML lint for the *caller's* workflows
+#   - zizmor    : workflow security audit for the *caller's* workflows,
+#                 using the shared config from this ci-templates repo
+# Findings never fail this job; the summary job applies fail-on (spec 8).
+#
+# NOTE: the shared configs are checked out from ci-templates at the `v1`
+# release tag — the same versioning contract callers use. (Pinning the
+# config checkout to the exact commit of the calling workflow via
+# github.job_workflow_sha was considered and dropped for v1: the tag is
+# the release contract, and current actionlint does not model that
+# context property.)
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: fast | deep (decided by the entry workflow's detect job)
+        type: string
+        required: false
+        default: fast
+    outputs:
+      total:
+        description: Total findings (gitleaks + zizmor SARIF results)
+        value: ${{ jobs.hygiene.outputs.total }}
+      new:
+        description: New findings (fast PR = range-scoped total; otherwise baseline rules)
+        value: ${{ jobs.hygiene.outputs.new }}
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: hygiene
+    runs-on: ubuntu-latest
+    outputs:
+      total: ${{ steps.count.outputs.total }}
+      new: ${{ steps.count.outputs.new }}
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # gitleaks scans git history / ranges
+          persist-credentials: false
+
+      # The shared configs (gitleaks.toml, zizmor.yml) live in ci-templates.
+      # Check out ci-templates at the v1 release tag (see header note).
+      - name: Checkout ci-templates configs
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: gonzaresu-jp/ci-templates
+          ref: v1
+          path: .ci-templates
+          persist-credentials: false
+
+      - name: Install pinned tools (gitleaks, actionlint, zizmor)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" sarif-out
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/bin" gitleaks
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.9/actionlint_1.7.9_linux_amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/bin" actionlint
+          python3 -m pip install --user "zizmor==1.33.1"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          gitleaks version
+          actionlint -version
+          zizmor --version
+
+      - name: Run gitleaks
+        env:
+          MODE: ${{ inputs.mode }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          # Spec 6.3: fast = changed range only, deep = full history.
+          log_opts=()
+          if [ "$MODE" = "fast" ]; then
+            if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+              log_opts=(--log-opts="$BASE_SHA..$HEAD_SHA")
+            elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+              log_opts=(--log-opts="$BEFORE..$AFTER")
+            else
+              log_opts=(--log-opts="--max-count=50")
+            fi
+          fi
+          # gitleaks exits 1 when leaks are found; findings are data for the
+          # summary job, so this step never fails.
+          gitleaks git \
+            --config .ci-templates/configs/gitleaks.toml \
+            --report-format sarif \
+            --report-path sarif-out/gitleaks.sarif \
+            "${log_opts[@]}" \
+            . || true
+
+      - name: Run actionlint (caller workflows)
+        run: |
+          # actionlint only inspects ./.github/workflows of the caller repo.
+          actionlint -oneline > sarif-out/actionlint.txt 2>&1 || true
+          cat sarif-out/actionlint.txt || true
+
+      - name: Run zizmor (caller workflows)
+        run: |
+          # Without a GH_TOKEN, zizmor skips its online audits; no secrets
+          # are required anywhere in ci-templates.
+          zizmor \
+            --persona=regular \
+            --config .ci-templates/configs/zizmor.yml \
+            --format sarif \
+            --output sarif-out/zizmor.sarif \
+            .github/workflows || true
+
+      - name: Count findings
+        id: count
+        env:
+          MODE: ${{ inputs.mode }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          total = 0
+          for path in glob.glob('sarif-out/*.sarif'):
+              try:
+                  with open(path, encoding='utf-8') as fh:
+                      data = json.load(fh)
+                  total += sum(len(run.get('results', [])) for run in data.get('runs', []))
+              except Exception:
+                  pass
+          mode = os.environ.get('MODE', 'fast')
+          event = os.environ.get('EVENT_NAME', '')
+          if mode == 'deep':
+              new = 0
+              retention = '30'
+          elif event == 'pull_request':
+              new = total
+              retention = '7'
+          else:
+              new = 0
+              retention = '7'
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
+              fh.write(f"total={total}\nnew={new}\nretention={retention}\n")
+          print(f"hygiene: total={total} new={new}")
+          PY
+
+      - name: Upload SARIF artifact
+        uses: gonzaresu-jp/ci-templates/actions/upload-sarif-artifact@v1
+        with:
+          name: security-sarif-hygiene-${{ github.sha }}
+          path: sarif-out
+          retention-days: ${{ steps.count.outputs.retention || '7' }}

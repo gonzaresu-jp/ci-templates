@@ -1,0 +1,85 @@
+name: sarif-baseline
+description: >-
+  Compare a current SARIF file with the previous deep-run SARIF artifact
+  and report how many findings are new (spec section 7.1).
+  Fast mode does not use this action: there, Semgrep's --baseline-commit
+  already restricts results to new findings.
+
+inputs:
+  current-sarif:
+    description: Path to the current SARIF file.
+    required: true
+  artifact-name-prefix:
+    description: >-
+      Prefix of the artifact that holds the previous deep SARIF,
+      e.g. security-sarif-csharp- (the full name appends the commit SHA).
+    required: true
+  workflow-file:
+    description: >-
+      Workflow file name that produced the previous runs (used to find the
+      latest successful run on the default branch). Defaults to security.yml.
+    required: false
+    default: 'security.yml'
+
+outputs:
+  new-count:
+    description: Number of findings not present in the baseline.
+    value: ${{ steps.compare.outputs.new-count }}
+  total-count:
+    description: Total number of findings in the current SARIF.
+    value: ${{ steps.compare.outputs.total-count }}
+  baseline-found:
+    description: '"true" if a previous SARIF artifact was found and compared.'
+    value: ${{ steps.compare.outputs.baseline-found }}
+
+runs:
+  using: composite
+  steps:
+    # Downloading an artifact from a *previous* workflow run requires the
+    # `actions: read` permission on the caller job (spec section 12-8, to be
+    # confirmed in the pilot). Downloading artifacts of the *current* run
+    # (as the summary job does) does not need it.
+    # If the download fails (no permission, no previous run, artifact
+    # expired), we continue without a baseline and compare_sarif.py treats
+    # every finding as "existing" (spec 7.1-3).
+    - name: Download previous deep SARIF artifact
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PREFIX: ${{ inputs.artifact-name-prefix }}
+        WORKFLOW_FILE: ${{ inputs.workflow-file }}
+      run: |
+        mkdir -p baseline
+        run_id="$(gh run list \
+          --workflow "$WORKFLOW_FILE" \
+          --branch "${{ github.event.repository.default_branch }}" \
+          --status success \
+          --limit 20 \
+          --json databaseId,event \
+          --jq '[.[] | select(.event == "schedule")][0].databaseId' 2>/dev/null || true)"
+        if [ -n "$run_id" ] && [ "$run_id" != "null" ]; then
+          gh run download "$run_id" --pattern "${PREFIX}*" --dir baseline || true
+        fi
+        # Flatten: baseline/<artifact-name>/<file>.sarif -> baseline/prev.sarif (first match)
+        found="$(find baseline -name '*.sarif' -type f | head -n 1 || true)"
+        if [ -n "$found" ]; then
+          cp "$found" baseline/prev.sarif
+          echo "Baseline SARIF: $found"
+        else
+          echo "No previous SARIF artifact found; all findings will be treated as existing."
+        fi
+
+    - name: Compare SARIF with baseline
+      id: compare
+      shell: bash
+      env:
+        CURRENT: ${{ inputs.current-sarif }}
+      run: |
+        baseline_arg=""
+        if [ -f baseline/prev.sarif ]; then
+          baseline_arg="--baseline baseline/prev.sarif"
+        fi
+        python3 "${{ github.action_path }}/scripts/compare_sarif.py" \
+          --current "$CURRENT" \
+          $baseline_arg \
+          --new-out sarif-new-findings.json

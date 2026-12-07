@@ -1,0 +1,9 @@
+# Pinned Python tool versions used by ci-templates workflows.
+# This file is the version registry for Dependabot (pip ecosystem) and
+# should be kept in sync with the versions referenced in the workflows
+# and composite actions (setup-semgrep default, hygiene, selftest,
+# security-python). Bump via Dependabot PRs with human review (spec 9).
+semgrep==1.188.0
+zizmor==1.33.1
+ruff==0.17.6
+pip-audit==2.10.1

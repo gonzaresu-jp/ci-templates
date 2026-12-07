@@ -1,0 +1,108 @@
+name: deps
+
+# Reusable workflow: dependency audit with OSV-Scanner (spec section 6.1).
+# Called by the entry workflow only in deep mode (weekly schedule), because
+# Dependabot alerts already cover pull requests (spec section 12-3).
+#
+# Implementation note: this uses the OSV-Scanner *binary* (v2.7.1, pinned,
+# release asset verified) rather than google/osv-scanner-action's reusable
+# workflow, because that reusable workflow uploads SARIF to the GitHub
+# Security tab (which needs security-events: write and is a paid gate for
+# private repositories). ci-templates' contract is SARIF-as-artifact only
+# (spec section 7). The scanner itself and its version are identical.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: deep (this workflow is only called in deep mode)
+        type: string
+        required: false
+        default: deep
+    outputs:
+      total:
+        description: Total OSV findings
+        value: ${{ jobs.deps.outputs.total }}
+      new:
+        description: New findings versus the previous deep run (baseline diff)
+        value: ${{ jobs.deps.outputs.new }}
+
+permissions:
+  contents: read
+
+jobs:
+  deps:
+    name: deps
+    runs-on: ubuntu-latest
+    outputs:
+      total: ${{ steps.count.outputs.total }}
+      new: ${{ steps.count.outputs.new }}
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install OSV-Scanner (pinned binary)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" sarif-out
+          curl -fsSL -o "$RUNNER_TEMP/bin/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64"
+          chmod +x "$RUNNER_TEMP/bin/osv-scanner"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          osv-scanner --version
+
+      - name: Run OSV-Scanner
+        run: |
+          # Scans lockfiles across the repository. Exit code is non-zero
+          # when vulnerabilities are found; findings are data for the
+          # summary job, so this step never fails.
+          osv-scanner scan source \
+            --recursive \
+            --format sarif \
+            --output sarif-out/osv.sarif \
+            . || true
+
+      - name: Baseline comparison
+        id: baseline
+        if: hashFiles('sarif-out/osv.sarif') != ''
+        uses: gonzaresu-jp/ci-templates/actions/sarif-baseline@v1
+        with:
+          current-sarif: sarif-out/osv.sarif
+          artifact-name-prefix: security-sarif-deps-
+
+      - name: Collect new-findings report
+        run: |
+          if [ -f sarif-new-findings.json ]; then
+            cp sarif-new-findings.json sarif-out/new-findings-deps.json
+          fi
+
+      - name: Count findings
+        id: count
+        env:
+          BASELINE_NEW: ${{ steps.baseline.outputs.new-count }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          total = 0
+          for path in glob.glob('sarif-out/*.sarif'):
+              try:
+                  with open(path, encoding='utf-8') as fh:
+                      data = json.load(fh)
+                  total += sum(len(run.get('results', [])) for run in data.get('runs', []))
+              except Exception:
+                  pass
+          baseline_new = os.environ.get('BASELINE_NEW', '')
+          new = int(baseline_new) if baseline_new.isdigit() else 0
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
+              fh.write(f"total={total}\nnew={new}\n")
+          print(f"deps: total={total} new={new}")
+          PY
+
+      - name: Upload SARIF artifact
+        uses: gonzaresu-jp/ci-templates/actions/upload-sarif-artifact@v1
+        with:
+          name: security-sarif-deps-${{ github.sha }}
+          path: sarif-out
+          retention-days: '30'

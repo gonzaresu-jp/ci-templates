@@ -1,0 +1,31 @@
+name: upload-sarif-artifact
+description: >-
+  Upload SARIF files (and optional log files) as a workflow artifact.
+  ci-templates never uploads SARIF to the GitHub Security tab: public
+  repositories are covered by CodeQL default setup, and the Security tab
+  is a paid gate for private repositories (spec section 7).
+
+inputs:
+  name:
+    description: Artifact name, e.g. security-sarif-csharp-<sha>.
+    required: true
+  path:
+    description: Path (file or directory) to upload.
+    required: true
+  retention-days:
+    description: Artifact retention in days (fast = 7, deep = 30 per spec section 7).
+    required: false
+    default: '7'
+
+runs:
+  using: composite
+  steps:
+    - name: Upload artifact
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        retention-days: ${{ inputs.retention-days }}
+        # A scan that produced no SARIF (e.g. SAST skipped on a public
+        # repository) must not fail the job.
+        if-no-files-found: warn
