@@ -1,0 +1,16 @@
+# Dependabot for ci-templates itself (spec section 9).
+# - github-actions: keeps the SHA-pinned third-party actions up to date.
+# - pip: keeps the pinned Python tool versions in configs/requirements.txt
+#   up to date.
+# All Dependabot PRs require human review before merging.
+
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "pip"
+    directory: "/configs"
+    schedule:
+      interval: "weekly"
