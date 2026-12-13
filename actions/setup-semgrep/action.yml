@@ -25,4 +25,7 @@ runs:
       run: |
         python3 -m pip install --user "semgrep==${SEMGREP_VERSION}"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        # GITHUB_PATH additions apply from the next step, so extend
+        # PATH for this step's version check as well.
+        export PATH="$HOME/.local/bin:$PATH"
         semgrep --version

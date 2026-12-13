@@ -51,6 +51,9 @@ jobs:
             "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64"
           chmod +x "$RUNNER_TEMP/bin/osv-scanner"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # GITHUB_PATH additions apply from the next step, so extend
+          # PATH for this step's version check as well.
+          export PATH="$RUNNER_TEMP/bin:$PATH"
           osv-scanner --version
 
       - name: Run OSV-Scanner

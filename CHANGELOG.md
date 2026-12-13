@@ -4,6 +4,23 @@ All notable changes to ci-templates are recorded here.
 Format: SemVer. The `v1` major tag is moved to the newest v1.x on each
 release; every tag move (including rollbacks) is recorded here.
 
+## [1.0.1] - 2026-12-14
+
+### Fixed
+
+- Tool-install steps in `hygiene.yml`, `deps.yml`, and the
+  `setup-semgrep` action checked the installed tool's version in the
+  same step that added its directory to `GITHUB_PATH`. Those additions
+  only apply from the next step, so the version check failed with
+  "command not found" (exit 127) and the hygiene job never ran its
+  scans. Each install step now also extends `PATH` for itself.
+  Found by the first real adopter (FilesBackup PR #1); the same failure
+  had been present in this repository's own selftest since v1.0.0.
+
+### Tag moves
+
+- `v1` moved from `v1.0.0` (d9ad2d4) to `v1.0.1` on 2026-12-14.
+
 ## [1.0.0] - 2026-12-08
 
 Initial release, implementing the approved spec v0.2 (maintained by the repository owner outside this repository).
