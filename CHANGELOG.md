@@ -4,6 +4,31 @@ All notable changes to ci-templates are recorded here.
 Format: SemVer. The `v1` major tag is moved to the newest v1.x on each
 release; every tag move (including rollbacks) is recorded here.
 
+## [1.0.2] - 2026-12-14
+
+### Changed
+
+- Dependency updates from the first weekly Dependabot run:
+  actions/checkout 4.4.0 → 7.0.1 (#2), actions/download-artifact
+  4.3.0 → 8.0.2 (#3), Semgrep 1.188.0 → 1.189.0 (#4), and
+  ruff 0.17.6 → 0.17.7 (#5).
+- The composite actions' own pins, which Dependabot did not cover:
+  actions/upload-artifact 4.6.2 → 7.0.2 (upload-sarif-artifact) and
+  actions/cache v4 → 6.1.0 (setup-semgrep), SHA-pinned as before.
+
+### Fixed
+
+- The Semgrep and ruff bumps in #4/#5 only updated the version registry
+  (`configs/requirements.txt`); the pins that actually run
+  (`setup-semgrep` default and `security-python.yml`) are now in sync.
+- Dependabot's github-actions coverage now includes
+  `actions/setup-semgrep` and `actions/upload-sarif-artifact`, so
+  composite-action pins get update PRs instead of silently ageing.
+
+### Tag moves
+
+- `v1` moved from `v1.0.1` (856beb8) to `v1.0.2` on 2026-12-14.
+
 ## [1.0.1] - 2026-12-14
 
 ### Fixed
