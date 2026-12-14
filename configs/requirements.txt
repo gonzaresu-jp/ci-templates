@@ -5,5 +5,5 @@
 # security-python). Bump via Dependabot PRs with human review (spec 9).
 semgrep==1.189.0
 zizmor==1.33.1
-ruff==0.17.6
+ruff==0.17.7
 pip-audit==2.10.1
