@@ -1,0 +1,192 @@
+# Maintaining ci-templates
+
+For people (and coding agents, see `AGENTS.md`) who change, update or
+release this repository. Callers do not need this file.
+
+## Repository layout
+
+| Path | What it is | Who uses it at run time |
+|---|---|---|
+| `.github/workflows/security.yml` | Entry reusable workflow (the only file callers reference) | callers |
+| `.github/workflows/security-{js-ts,csharp,java,python}.yml`, `hygiene.yml`, `deps.yml` | Jobs called by `security.yml` via `./` | `security.yml` (same commit) |
+| `.github/workflows/selftest.yml` | This repository's own CI | this repository |
+| `scripts/ci/` | `install-tools.sh`, `results.py` (result checks, collect, summary), `fetch-baseline.sh`; `test_results.py` (unit tests) | the jobs, fetched at `templates-ref` |
+| `scripts/release/internal_refs.py` | Checks / pins the internal reference (see below) | maintainers, selftest |
+| `scripts/maint/` | `check-tool-pins.py`, `lock-python-tools.sh` | maintainers, selftest |
+| `configs/` | Shared scanner configs, tool registry (`requirements.txt`), hash locks (`locks/`), binary pins (`tools/binaries.lock`), caller templates | the jobs, fetched at `templates-ref` |
+| `actions/` | Composite actions kept for v1.0.x workflows and direct users | v1.0.x callers; `sarif-baseline/scripts/compare_sarif.py` is also imported by `results.py` |
+| `examples/` | Caller stubs | callers (copied) |
+
+### v1.0.x compatibility constraint
+
+Callers pinned to v1.0.0–v1.0.2 run workflows that reference
+`gonzaresu-jp/ci-templates/actions/<name>@v1` and fetch `configs/...` at
+`v1`. As long as `v1` is moved forward, those old workflows execute the
+**newest** `actions/*` and `configs/*`. Therefore, within major version 1:
+
+- do not rename or remove `actions/setup-semgrep`,
+  `actions/upload-sarif-artifact`, `actions/sarif-baseline`, their
+  inputs, or the paths `configs/semgrep/`, `configs/gitleaks.toml`,
+  `configs/zizmor.yml`, `configs/requirements.txt`;
+- keep new inputs optional with backwards-compatible defaults;
+- do **not** "fix" `configs/gitleaks.toml`. It is the legacy path read
+  only by v1.0.x workflows, which run gitleaks without `--redact`. As
+  shipped it does not load, so those workflows never run gitleaks; a
+  loading config would make them print detected secrets into logs and
+  artifacts. The maintained config is `configs/gitleaks/gitleaks.toml`.
+
+## Internal references
+
+A caller runs `security.yml` at whatever it references (`@v1`, a release
+tag, or a SHA). GitHub resolves `uses: ./.github/workflows/...` from the
+**same commit**, so the sibling workflows are automatically consistent.
+Everything else ci-templates loads from itself at run time (the
+`scripts/` and `configs/` trees) is fetched by the jobs at
+`templates-ref`, which `security.yml` computes from one value:
+
+```yaml
+RELEASE_REF: 'v1' # ci-templates:release-ref
+```
+
+- On `main` (development form) it is `'v1'`.
+- On a release commit (release form) it is the full SHA of the commit
+  whose tree is released, so a caller pinned to that release gets
+  exactly that release's scripts and configs.
+- When the workflow runs inside ci-templates itself (selftest), the
+  commit under test (`GITHUB_SHA`) is used instead, so PRs here test
+  their own scripts.
+
+Rules enforced by `python3 scripts/release/internal_refs.py check` (run by
+selftest): every marked value is the same and is `'v1'` or a 40-hex SHA;
+no workflow uses `uses: gonzaresu-jp/ci-templates/...` (use `./` or the
+fetched scripts instead); no literal `ref: v1`-style tag reference.
+
+## Release procedure
+
+Prerequisites: `main` is green (selftest), CHANGELOG `[Unreleased]` is
+complete, and you have decided the version (SemVer; breaking changes
+need a new major version and a new major tag).
+
+```bash
+git switch main && git pull --ff-only
+git switch -c release/vX.Y.Z
+python3 scripts/release/internal_refs.py pin          # pins RELEASE_REF to HEAD (= the main commit)
+python3 scripts/release/internal_refs.py check --release
+# Move the CHANGELOG [Unreleased] entries under "## [X.Y.Z] - <date>"
+git commit -am "Release vX.Y.Z"
+git tag -s vX.Y.Z -m "vX.Y.Z"                          # signed tag
+python3 scripts/release/internal_refs.py check --release   # verifies on the tagged commit
+git push origin vX.Y.Z
+git tag -f -s v1 -m "v1 -> vX.Y.Z" vX.Y.Z^{}           # move the major tag
+git push origin v1 --force
+```
+
+Then, on `main` (normal PR): record the release and the tag move in
+`CHANGELOG.md` (`### Tag moves`). The release commit itself is **not**
+merged into `main`; `main` stays in the development form.
+
+`check --release` verifies that the pinned SHA exists, is an ancestor of
+the release commit, and has identical `scripts/`, `configs/` and
+`actions/` — i.e. the release only changes the marker lines (and the
+CHANGELOG).
+
+Rollback: README "Rollback". A rollback moves `v1` to an older release
+commit, which is already in release form.
+
+### Tag protection (recommended repository settings)
+
+- A tag ruleset for `v*` that blocks deletion and non-fast-forward
+  updates, with a bypass only for the maintainers who move `v1`.
+- Signed release tags (`git tag -s`); verify with `git tag -v`.
+- Two-factor authentication required for everyone with write access.
+
+## Tool versions — single source of truth
+
+| Tool | Version pinned in | Integrity | Updated by |
+|---|---|---|---|
+| semgrep, zizmor, ruff | `configs/requirements.txt` → `configs/locks/<tool>.txt` | `pip --require-hashes --only-binary=:all:` | Dependabot pip PR **+ regenerate the lock** |
+| gitleaks, actionlint, osv-scanner | `configs/tools/binaries.lock` | SHA-256 of the release asset | by hand (Dependabot does not watch this file) |
+| third-party actions | `uses: …@<sha> # vX` in workflows and `actions/*` | commit SHA | Dependabot github-actions PR |
+| DevSkim CLI | not pinned (installed by `microsoft/DevSkim-Action`) | — | upstream (known gap) |
+
+`python3 scripts/maint/check-tool-pins.py` (selftest) fails when the
+registry and a lock disagree, when `binaries.lock` is malformed, or when
+a workflow/action hard-codes a tool version or a release download URL.
+All installs go through `scripts/ci/install-tools.sh` (or the
+`setup-semgrep` action, which reads the same lock).
+
+### Dependabot pip PR
+
+Dependabot only edits `configs/requirements.txt`. On the PR branch:
+
+```bash
+scripts/maint/lock-python-tools.sh   # needs uv
+git add configs/locks && git commit -m "Regenerate hash locks"
+```
+
+Review the lock diff (new transitive dependencies deserve a look), then
+merge once selftest is green.
+
+### Updating a pinned binary
+
+1. Read the upstream release notes.
+2. Download the linux x86_64 asset **and** the project's own checksum
+   file for the new version from the GitHub release page.
+3. Confirm three values agree: the checksum file entry, the release
+   asset's `digest` field in the REST API
+   (`GET /repos/{owner}/{repo}/releases/tags/{tag}`), and
+   `sha256sum` of your download.
+4. Update the line in `configs/tools/binaries.lock` (version, sha256,
+   URL) and the verification date in its header.
+5. Run the local checks below and note the bump in CHANGELOG.
+
+Never copy a checksum from anything other than the upstream release
+itself, and never write a version or checksum you have not verified.
+
+## What selftest covers
+
+Covered on every PR and push to `main`:
+
+- actionlint over all workflows (including shellcheck of `run:`
+  scripts when shellcheck is available on the runner);
+- zizmor over workflows, composite actions and the Dependabot config;
+- tool pin consistency, internal reference contract, unit tests of the
+  result logic;
+- smoke: `security.yml` of the commit under test runs against this
+  repository, using this commit's scripts and configs. It exercises
+  detect, hygiene (gitleaks, actionlint, zizmor), the summary and the
+  artifact path.
+
+**Not** covered:
+
+- Semgrep, ruff, DevSkim: this repository is public, so the profile jobs
+  skip SAST. Test changes to those paths in a private test repository
+  before releasing. An unpinned branch commit still resolves
+  `templates-ref` to `v1` for other repositories, so first create a
+  temporary pinned commit (`scripts/release/internal_refs.py pin
+  <branch-commit-sha>`) and call the workflow at that pinned commit.
+- deps (OSV-Scanner) and deep-mode baselines: they only run on the
+  caller's `schedule` event.
+- v1.0.x callers running the newest `actions/*` and `configs/*`.
+
+## Writing rules for this public repository
+
+- No project names, hostnames, internal URLs, people's data or secrets.
+- Describe security problems at the level of *conditions and impact*.
+  Do not commit reproduction steps or payloads for unfixed problems.
+- Do not state versions, checksums or upstream behaviour you have not
+  verified; mark open questions as such.
+
+## Local checks
+
+Run before opening a PR (Linux or WSL; Python ≥ 3.12):
+
+```bash
+bash scripts/ci/install-tools.sh actionlint zizmor   # or use your own copies of the pinned versions
+python3 scripts/maint/check-tool-pins.py
+python3 scripts/ci/test_results.py
+python3 scripts/release/internal_refs.py check
+actionlint
+zizmor --persona=regular --config configs/zizmor.yml --collect=workflows,actions,dependabot .
+shellcheck scripts/ci/*.sh scripts/maint/*.sh
+```

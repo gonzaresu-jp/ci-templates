@@ -1,24 +1,28 @@
 name: security
 
-# ci-templates entry point (spec sections 4-5).
+# ci-templates entry point. Design overview: README.md ("How it works");
+# result semantics: docs/TRIAGE.md.
 #
-# Callers add a thin stub that calls this reusable workflow at @v1.
+# Callers add a thin stub that calls this reusable workflow (see examples/).
 # This workflow:
 #   1. detect  - decides profiles (language detection or the profile input),
-#                visibility (public/private) and mode. Inside a reusable
-#                workflow, github.event_name / github.event reflect the
-#                *caller's* event, so mode is "deep" when the caller's
-#                event is schedule, and "fast" otherwise (spec 4.1).
+#                visibility (public/private), mode and the ci-templates ref
+#                for shared scripts/configs. Inside a reusable workflow,
+#                github.event_name / github.event reflect the *caller's*
+#                event, so mode is "deep" when the caller's event is
+#                schedule, and "fast" otherwise.
 #   2. profile jobs - statically listed local reusable workflows, gated by
 #                `if: contains(fromJSON(...))` because `uses:` cannot take
-#                an expression. Local references resolve within this
-#                repository (ci-templates), which is also what selftest.yml
-#                exercises. SAST itself is skipped for public repositories
-#                inside each profile (CodeQL default setup covers public).
+#                an expression. `./` references resolve to the same commit
+#                as this file. SAST itself is skipped for public
+#                repositories inside each profile (CodeQL default setup
+#                covers public).
 #   3. hygiene - always runs. deps - deep mode only.
-#   4. summary - aggregates SARIF artifacts, writes the job summary and
-#                applies the fail-on policy to NEW findings in fast mode
-#                only. Deep runs never fail (spec section 8).
+#   4. summary - aggregates the jobs' SARIF and new-findings reports,
+#                writes the job summary, applies fail-on to NEW findings
+#                (fast pull requests only; deep runs never fail on
+#                findings) and fails the run on scan errors unless
+#                scan-error is `warn`.
 #
 # No secrets are required. No pull_request_target is used anywhere.
 
@@ -26,25 +30,41 @@ on:
   workflow_call:
     inputs:
       profile:
-        description: auto | none | comma-separated subset of js-ts,csharp,java,python
+        description: >-
+          auto | none | comma-separated subset of js-ts,csharp,java,python.
+          Unknown names are ignored and reported in the summary.
         type: string
         required: false
         default: auto
       fail-on:
-        description: none | medium | high | critical (applied to new findings in fast PR runs only)
+        description: >-
+          none | medium | high | critical (critical = high: SARIF has one
+          error level). Applied to new findings in fast pull-request runs only.
         type: string
         required: false
         default: none
       paths-ignore:
-        description: Comma-separated paths/globs to exclude from scanning
+        description: >-
+          Comma-separated paths/globs excluded from Semgrep, ruff and DevSkim
+          (not from gitleaks, zizmor, actionlint or OSV-Scanner). Spaces
+          around commas are trimmed.
         type: string
         required: false
         default: ''
       semgrep-config-extra:
-        description: Additional Semgrep config (registry pack, URL or local path)
+        description: >-
+          ONE additional Semgrep config (registry pack, pinned URL or local
+          path), passed to every enabled language profile.
         type: string
         required: false
         default: ''
+      scan-error:
+        description: >-
+          fail | warn. What to do when a scanner errors, crashes or writes
+          no/invalid SARIF (its findings are then unknown). Default fail.
+        type: string
+        required: false
+        default: fail
 
 permissions:
   contents: read
@@ -55,9 +75,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       profiles: ${{ steps.detect.outputs.profiles }}
-      visibility: ${{ steps.detect.outputs.visibility }}
+      visibility: ${{ steps.visibility.outputs.visibility }}
+      visibility-source: ${{ steps.visibility.outputs.source }}
       mode: ${{ steps.detect.outputs.mode }}
       event: ${{ steps.detect.outputs.event }}
+      paths-ignore: ${{ steps.detect.outputs.paths-ignore }}
+      notes: ${{ steps.detect.outputs.notes }}
+      templates-ref: ${{ steps.ref.outputs.templates-ref }}
     steps:
       - name: Checkout caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,61 +89,135 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Detect profiles, visibility and mode
+      # Which commit of ci-templates the jobs below fetch their shared
+      # scripts and configs from. The release process rewrites every value
+      # marked `ci-templates:release-ref` (this one is the value that is
+      # used; the internal workflows' input defaults carry the same marker):
+      #   - on main (development form) it reads 'v1';
+      #   - on a release commit it holds the full commit SHA of the
+      #     released tree (scripts/release/internal_refs.py pin), so a
+      #     caller pinned to vX.Y.Z or to a commit SHA never picks up code
+      #     from a later v1 tag move.
+      # When ci-templates runs on itself (selftest), the commit under test
+      # is used, so pull requests exercise their own scripts and configs.
+      - name: Resolve ci-templates ref for shared scripts and configs
+        id: ref
+        env:
+          RELEASE_REF: 'v1' # ci-templates:release-ref
+        run: |
+          if [ "$GITHUB_REPOSITORY" = "gonzaresu-jp/ci-templates" ]; then
+            ref="$GITHUB_SHA"
+          else
+            ref="$RELEASE_REF"
+          fi
+          echo "templates-ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "ci-templates shared scripts/configs ref: $ref"
+
+      # Visibility decides whether the language profiles run SAST. The
+      # event payload is used when it carries the repository; otherwise
+      # (e.g. a schedule payload without it) the REST API is asked. If
+      # both fail, the repository is treated as PRIVATE: running SAST on a
+      # public repository only costs time, skipping it on a private one
+      # would silently drop coverage.
+      - name: Determine repository visibility
+        id: visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          case "$IS_PRIVATE" in
+            true)  vis=private; src="event payload" ;;
+            false) vis=public;  src="event payload" ;;
+            *)
+              if api="$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.private' 2>/dev/null)" && [ "$api" = "true" ]; then
+                vis=private; src="REST API (event payload had no repository)"
+              elif [ "$api" = "false" ]; then
+                vis=public; src="REST API (event payload had no repository)"
+              else
+                vis=private; src="unknown (event payload and REST API unavailable); assumed private so that SAST runs"
+                echo "::warning title=ci-templates visibility::$src"
+              fi
+              ;;
+          esac
+          {
+            echo "visibility=$vis"
+            echo "source=$src"
+          } >> "$GITHUB_OUTPUT"
+          echo "visibility=$vis ($src)"
+
+      - name: Detect profiles and mode
         id: detect
         env:
           PROFILE_INPUT: ${{ inputs.profile }}
+          PATHS_IGNORE: ${{ inputs.paths-ignore }}
           EVENT_NAME: ${{ github.event_name }}
-          IS_PRIVATE: ${{ github.event.repository.private }}
         run: |
           python3 - <<'PY'
-          import glob, json, os
+          import json, os
 
+          notes = []
           profile_input = (os.environ.get('PROFILE_INPUT') or 'auto').strip()
           known = ['js-ts', 'csharp', 'java', 'python']
+          markers = {
+              'js-ts': lambda f: f == 'package.json',
+              'csharp': lambda f: f.endswith('.csproj'),
+              'java': lambda f: f in ('build.gradle', 'build.gradle.kts', 'pom.xml'),
+              'python': lambda f: f in ('pyproject.toml', 'requirements.txt', 'setup.py'),
+          }
+          pruned = {'.git', 'node_modules', 'bin', 'obj', '.venv', 'venv', '.tox', '.ci-templates'}
 
           if profile_input == 'none':
               profiles = []
           elif profile_input == 'auto':
-              profiles = []
-              if os.path.isfile('package.json'):
-                  profiles.append('js-ts')
-              # C# / Java manifests are often nested; walk with pruning.
-              found = {'csharp': False, 'java': False}
+              # Manifests anywhere in the repository count (monorepos), not
+              # only in the root. Dependency/build directories are pruned.
+              found = set()
               for root, dirs, files in os.walk('.'):
-                  dirs[:] = [d for d in dirs if d not in ('.git', 'node_modules', 'bin', 'obj', '.ci-templates')]
-                  if any(f.endswith('.csproj') for f in files):
-                      found['csharp'] = True
-                  if any(f in ('build.gradle', 'build.gradle.kts', 'pom.xml') for f in files):
-                      found['java'] = True
-                  if all(found.values()):
+                  dirs[:] = [d for d in dirs if d not in pruned]
+                  for name, match in markers.items():
+                      if name not in found and any(match(f) for f in files):
+                          found.add(name)
+                  if len(found) == len(known):
                       break
-              if found['csharp']:
-                  profiles.append('csharp')
-              if found['java']:
-                  profiles.append('java')
-              if os.path.isfile('pyproject.toml') or os.path.isfile('requirements.txt'):
-                  profiles.append('python')
+              profiles = [p for p in known if p in found]
           else:
-              profiles = [p.strip() for p in profile_input.split(',') if p.strip() in known]
+              requested = [p.strip() for p in profile_input.split(',') if p.strip()]
+              unknown = [p for p in requested if p not in known]
+              if unknown:
+                  notes.append('profile input: unknown name(s) ignored: ' + ', '.join(unknown)
+                               + ' (valid: auto, none, ' + ', '.join(known) + ')')
+              profiles = [p for p in known if p in requested]
+
+          items = []
+          for raw in (os.environ.get('PATHS_IGNORE') or '').split(','):
+              item = raw.strip()
+              if not item:
+                  continue
+              if any(ch.isspace() for ch in item):
+                  notes.append(f"paths-ignore: item with whitespace ignored: '{item}'")
+                  continue
+              items.append(item)
 
           mode = 'deep' if os.environ.get('EVENT_NAME') == 'schedule' else 'fast'
-          visibility = 'private' if os.environ.get('IS_PRIVATE') == 'true' else 'public'
-
+          for n in notes:
+              print(f"::warning title=ci-templates input::{n}")
+          clean = lambda s: ' '.join(s.replace('|', '/').split())
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
               fh.write(f"profiles={json.dumps(profiles)}\n")
-              fh.write(f"visibility={visibility}\n")
               fh.write(f"mode={mode}\n")
               fh.write(f"event={os.environ.get('EVENT_NAME', '')}\n")
-          print(f"profiles={profiles} visibility={visibility} mode={mode}")
+              fh.write(f"paths-ignore={','.join(items)}\n")
+              fh.write(f"notes={'|'.join(clean(n) for n in notes)}\n")
+          print(f"profiles={profiles} mode={mode} paths-ignore={items}")
           PY
 
   hygiene:
     name: hygiene
     needs: detect
-    uses: ./.github/workflows/hygiene.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/hygiene.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -127,11 +225,13 @@ jobs:
     name: js-ts
     needs: detect
     if: contains(fromJSON(needs.detect.outputs.profiles), 'js-ts')
-    uses: ./.github/workflows/security-js-ts.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security-js-ts.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
-      paths-ignore: ${{ inputs.paths-ignore }}
+      visibility: ${{ needs.detect.outputs.visibility }}
+      paths-ignore: ${{ needs.detect.outputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -139,11 +239,13 @@ jobs:
     name: csharp
     needs: detect
     if: contains(fromJSON(needs.detect.outputs.profiles), 'csharp')
-    uses: ./.github/workflows/security-csharp.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security-csharp.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
-      paths-ignore: ${{ inputs.paths-ignore }}
+      visibility: ${{ needs.detect.outputs.visibility }}
+      paths-ignore: ${{ needs.detect.outputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -151,11 +253,13 @@ jobs:
     name: java
     needs: detect
     if: contains(fromJSON(needs.detect.outputs.profiles), 'java')
-    uses: ./.github/workflows/security-java.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security-java.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
-      paths-ignore: ${{ inputs.paths-ignore }}
+      visibility: ${{ needs.detect.outputs.visibility }}
+      paths-ignore: ${{ needs.detect.outputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -163,11 +267,13 @@ jobs:
     name: python
     needs: detect
     if: contains(fromJSON(needs.detect.outputs.profiles), 'python')
-    uses: ./.github/workflows/security-python.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security-python.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
-      paths-ignore: ${{ inputs.paths-ignore }}
+      visibility: ${{ needs.detect.outputs.visibility }}
+      paths-ignore: ${{ needs.detect.outputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -175,9 +281,10 @@ jobs:
     name: deps
     needs: detect
     if: needs.detect.outputs.mode == 'deep'
-    uses: ./.github/workflows/deps.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/deps.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -189,10 +296,25 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Fetch ci-templates scripts
+        env:
+          TEMPLATES_REF: ${{ needs.detect.outputs.templates-ref }}
+        run: |
+          case "$TEMPLATES_REF" in
+            ''|-*|*[!A-Za-z0-9._/-]*) echo "::error::invalid templates-ref '$TEMPLATES_REF'"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/ci-templates"
+          git init -q "$dir"
+          git -C "$dir" fetch -q --depth 1 https://github.com/gonzaresu-jp/ci-templates.git "$TEMPLATES_REF"
+          git -C "$dir" checkout -q --detach FETCH_HEAD
+          echo "ci-templates $(git -C "$dir" rev-parse HEAD) (ref: $TEMPLATES_REF)"
+
       # Downloading artifacts created by jobs of the *same* run does not
-      # require actions: read. (Cross-run downloads are a different matter;
-      # see actions/sarif-baseline and spec section 12-8.)
+      # require actions: read (cross-run downloads do; see
+      # scripts/ci/fetch-baseline.sh). A failed download is reported as a
+      # scan error by the next step rather than ignored.
       - name: Download SARIF artifacts
+        id: download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: security-sarif-*
@@ -200,140 +322,16 @@ jobs:
           merge-multiple: true
         continue-on-error: true
 
-      - name: Write summary and apply fail-on
+      - name: Write summary and apply fail-on / scan-error policy
         env:
           FAIL_ON: ${{ inputs.fail-on }}
+          SCAN_ERROR: ${{ inputs.scan-error }}
           MODE: ${{ needs.detect.outputs.mode }}
           EVENT_NAME: ${{ needs.detect.outputs.event }}
           VISIBILITY: ${{ needs.detect.outputs.visibility }}
+          VISIBILITY_SOURCE: ${{ needs.detect.outputs.visibility-source }}
           PROFILES: ${{ needs.detect.outputs.profiles }}
-          HYGIENE_TOTAL: ${{ needs.hygiene.outputs.total }}
-          HYGIENE_NEW: ${{ needs.hygiene.outputs.new }}
-          JSTS_TOTAL: ${{ needs.js-ts.outputs.total }}
-          JSTS_NEW: ${{ needs.js-ts.outputs.new }}
-          CSHARP_TOTAL: ${{ needs.csharp.outputs.total }}
-          CSHARP_NEW: ${{ needs.csharp.outputs.new }}
-          JAVA_TOTAL: ${{ needs.java.outputs.total }}
-          JAVA_NEW: ${{ needs.java.outputs.new }}
-          PYTHON_TOTAL: ${{ needs.python.outputs.total }}
-          PYTHON_NEW: ${{ needs.python.outputs.new }}
-          DEPS_TOTAL: ${{ needs.deps.outputs.total }}
-          DEPS_NEW: ${{ needs.deps.outputs.new }}
-        run: |
-          python3 - <<'PY'
-          import glob, json, os, sys
-
-          mode = os.environ.get('MODE', 'fast')
-          event = os.environ.get('EVENT_NAME', '')
-          fail_on = (os.environ.get('FAIL_ON') or 'none').lower()
-          visibility = os.environ.get('VISIBILITY', '')
-          profiles = os.environ.get('PROFILES', '[]')
-
-          level_rank = {'error': 3, 'warning': 2, 'note': 1, 'none': 0}
-          threshold = {'critical': 3, 'high': 3, 'medium': 2}.get(fail_on, None)
-
-          rows = []
-          worst_new_rank = 0
-          for path in sorted(glob.glob('all-sarif/*.sarif')):
-              counts = {'error': 0, 'warning': 0, 'note': 0, 'none': 0}
-              try:
-                  with open(path, encoding='utf-8') as fh:
-                      data = json.load(fh)
-              except Exception:
-                  continue
-              for run in data.get('runs', []):
-                  for result in run.get('results', []):
-                      level = result.get('level', 'warning')
-                      if level not in counts:
-                          level = 'warning'
-                      counts[level] += 1
-                      # In fast PR mode every SARIF result is baseline-scoped,
-                      # i.e. "new" (spec 7.1-1). Track the worst severity.
-                      if mode == 'fast' and event == 'pull_request':
-                          worst_new_rank = max(worst_new_rank, level_rank[level])
-              total = sum(counts.values())
-              rows.append((os.path.basename(path), counts['error'], counts['warning'], counts['note'], total))
-
-          jobs = [
-              ('hygiene', os.environ.get('HYGIENE_TOTAL', ''), os.environ.get('HYGIENE_NEW', '')),
-              ('js-ts', os.environ.get('JSTS_TOTAL', ''), os.environ.get('JSTS_NEW', '')),
-              ('csharp', os.environ.get('CSHARP_TOTAL', ''), os.environ.get('CSHARP_NEW', '')),
-              ('java', os.environ.get('JAVA_TOTAL', ''), os.environ.get('JAVA_NEW', '')),
-              ('python', os.environ.get('PYTHON_TOTAL', ''), os.environ.get('PYTHON_NEW', '')),
-              ('deps', os.environ.get('DEPS_TOTAL', ''), os.environ.get('DEPS_NEW', '')),
-          ]
-
-          baseline_notes = []
-          for path in sorted(glob.glob('all-sarif/new-findings-*.json')):
-              try:
-                  with open(path, encoding='utf-8') as fh:
-                      data = json.load(fh)
-              except Exception:
-                  continue
-              if not data.get('baseline_found'):
-                  baseline_notes.append(
-                      f"- {os.path.basename(path)}: no previous deep SARIF artifact was found; "
-                      "all findings are treated as existing (spec 7.1-3)."
-                  )
-
-          lines = []
-          lines.append('## Security summary (ci-templates)')
-          lines.append('')
-          lines.append(f"- Repository visibility: **{visibility}**")
-          lines.append(f"- Mode: **{mode}** (event: {event})")
-          lines.append(f"- Profiles: `{profiles}`")
-          if visibility == 'public':
-              lines.append('- SAST: skipped by ci-templates; CodeQL default setup covers public repositories.')
-          lines.append('')
-          lines.append('### Findings per job')
-          lines.append('')
-          lines.append('| Job | Total | New |')
-          lines.append('|---|---:|---:|')
-          for name, total, new in jobs:
-              if total == '':
-                  lines.append(f'| {name} | (skipped) | - |')
-              else:
-                  lines.append(f'| {name} | {total} | {new} |')
-          lines.append('')
-          lines.append('### Findings per SARIF file (by severity)')
-          lines.append('')
-          if rows:
-              lines.append('| File | error | warning | note | total |')
-              lines.append('|---|---:|---:|---:|---:|')
-              for name, err, warn, note, total in rows:
-                  lines.append(f'| {name} | {err} | {warn} | {note} | {total} |')
-          else:
-              lines.append('No SARIF artifacts were produced in this run.')
-          if baseline_notes:
-              lines.append('')
-              lines.append('### Baseline notes')
-              lines.append('')
-              lines.extend(baseline_notes)
-          lines.append('')
-          lines.append('Severity labels are the tools\' own (spec section 8). '
-                       'SARIF levels map as: error = high/critical, warning = medium, note = low/info.')
-
-          # Fail-on policy (spec section 8): only new findings, only in fast
-          # mode, only on pull requests. Deep runs never fail.
-          should_fail = (
-              threshold is not None
-              and mode == 'fast'
-              and event == 'pull_request'
-              and worst_new_rank >= threshold
-          )
-          lines.append('')
-          if threshold is None:
-              lines.append(f'fail-on is `none`: this run never fails on findings.')
-          elif should_fail:
-              lines.append(f'**fail-on `{fail_on}` triggered** by new findings at or above the threshold.')
-          else:
-              lines.append(f'fail-on `{fail_on}`: not triggered (mode={mode}, event={event}).')
-
-          summary = '\n'.join(lines) + '\n'
-          print(summary)
-          step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
-          if step_summary:
-              with open(step_summary, 'a', encoding='utf-8') as fh:
-                  fh.write(summary)
-          sys.exit(1 if should_fail else 0)
-          PY
+          DETECT_NOTES: ${{ needs.detect.outputs.notes }}
+          DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" summary --dir all-sarif

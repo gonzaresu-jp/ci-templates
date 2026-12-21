@@ -1,29 +1,63 @@
 name: setup-semgrep
 description: >-
-  Install Semgrep CE (pinned version) with a pip cache.
-  Used by the private-repository SAST profiles of ci-templates.
+  Install Semgrep CE from ci-templates' hash-locked requirement file
+  (configs/locks/semgrep.txt; every package hash-verified, wheels only)
+  and put it on PATH for later steps.
+  Kept for v1.0.x workflows and direct users; ci-templates' own workflows
+  since the first release after v1.0.2 install tools with scripts/ci/install-tools.sh instead.
 
 inputs:
   semgrep-version:
-    description: Semgrep version to install (pinned; bumped via Dependabot-managed PRs / manual review).
+    description: >-
+      Leave empty (default) to install the version pinned in
+      configs/locks/semgrep.txt with hash checking. A non-empty value that
+      differs from the lock installs that version WITHOUT hash checking
+      and emits a warning (escape hatch only).
     required: false
-    default: '1.189.0'
+    default: ''
 
 runs:
   using: composite
   steps:
+    - name: Resolve Semgrep lock
+      id: lock
+      shell: bash
+      run: |
+        lock="$GITHUB_ACTION_PATH/../../configs/locks/semgrep.txt"
+        if [ ! -f "$lock" ]; then
+          echo "::error::configs/locks/semgrep.txt not found next to the setup-semgrep action"
+          exit 1
+        fi
+        echo "path=$lock" >> "$GITHUB_OUTPUT"
+        # The cache key changes whenever any locked package or hash does.
+        echo "hash=$(sha256sum "$lock" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        echo "version=$(sed -n 's/^semgrep==\([^ ;\\]*\).*/\1/p' "$lock")" >> "$GITHUB_OUTPUT"
+
     - name: Cache pip downloads
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/pip
-        key: pip-semgrep-${{ inputs.semgrep-version }}-${{ runner.os }}
+        key: pip-semgrep-${{ steps.lock.outputs.hash }}-${{ runner.os }}
 
     - name: Install Semgrep CE
       shell: bash
       env:
         SEMGREP_VERSION: ${{ inputs.semgrep-version }}
-      run: |
-        python3 -m pip install --user "semgrep==${SEMGREP_VERSION}"
+        LOCK: ${{ steps.lock.outputs.path }}
+        LOCKED_VERSION: ${{ steps.lock.outputs.version }}
+      # GITHUB_PATH gets a fixed path only (no external input).
+      run: | # zizmor: ignore[github-env]
+        if [ -z "$SEMGREP_VERSION" ] || [ "$SEMGREP_VERSION" = "$LOCKED_VERSION" ]; then
+          # Hashes are verified for cached and downloaded files alike, so a
+          # tampered pip cache cannot inject a package.
+          python3 -m pip install --user --ignore-installed --disable-pip-version-check \
+            --require-hashes --only-binary=:all: -r "$LOCK"
+        else
+          echo "::warning::semgrep-version=$SEMGREP_VERSION differs from the locked $LOCKED_VERSION; installing WITHOUT hash checking"
+          python3 -m pip install --user --disable-pip-version-check --only-binary=:all: "semgrep==${SEMGREP_VERSION}"
+        fi
+        # Later steps of the calling job run `semgrep` from PATH; this is
+        # the documented contract of this action.
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         # GITHUB_PATH additions apply from the next step, so extend
         # PATH for this step's version check as well.

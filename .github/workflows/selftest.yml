@@ -1,9 +1,14 @@
 name: selftest
 
-# ci-templates' own CI (spec section 9): lint this repository's workflows
-# and dogfood the entry workflow against this repository itself.
-# This repository is public, so SAST inside the profiles is skipped and
-# CodeQL default setup (enabled in repository settings) covers it.
+# ci-templates' own CI: lint this repository's workflows, composite
+# actions and scripts, check the pin/reference contracts, and dogfood the
+# entry workflow against this repository itself.
+# What this does and does NOT verify: docs/MAINTAINING.md ("What selftest
+# covers"). In short: the smoke job runs this commit's workflows AND this
+# commit's scripts/configs (security.yml uses the commit under test when
+# it runs on ci-templates), but because this repository is public the
+# language profiles skip SAST, so Semgrep/ruff/DevSkim paths are not
+# exercised here. CodeQL default setup covers this repository.
 
 on:
   push:
@@ -24,27 +29,34 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned tools (actionlint, zizmor)
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.9/actionlint_1.7.9_linux_amd64.tar.gz" \
-            | tar -xz -C "$RUNNER_TEMP/bin" actionlint
-          python3 -m pip install --user "zizmor==1.33.1"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        run: bash scripts/ci/install-tools.sh actionlint zizmor
+
+      - name: Tool pins (registry, hash locks, binaries.lock)
+        run: python3 scripts/maint/check-tool-pins.py
+
+      - name: Unit tests (results.py, compare_sarif.py)
+        run: python3 scripts/ci/test_results.py
+
+      - name: Internal ci-templates references (release pinning contract)
+        run: python3 scripts/release/internal_refs.py check
 
       - name: actionlint
         run: actionlint
 
-      - name: zizmor (own workflows, shared config)
+      # Workflows, composite actions (actions/*/action.yml) and the
+      # Dependabot config are all audited; composite actions used to be
+      # outside the audit scope.
+      - name: zizmor (own workflows, composite actions, Dependabot config)
         run: |
           zizmor \
             --persona=regular \
             --config configs/zizmor.yml \
-            .github/workflows
+            --collect=workflows,actions,dependabot \
+            .
 
   smoke:
     name: smoke (dogfooding security.yml)
-    uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       profile: auto
       fail-on: none

@@ -4,6 +4,81 @@ All notable changes to ci-templates are recorded here.
 Format: SemVer. The `v1` major tag is moved to the newest v1.x on each
 release; every tag move (including rollbacks) is recorded here.
 
+## [Unreleased]
+
+Fixes for the review of 2026-12-21 (Refs #7–#12). Version number to be
+decided at release time.
+
+### Security
+
+- Pinning a release tag or commit SHA now pins the whole template:
+  sibling workflows, scripts and configs all come from the referenced
+  release instead of the moving `v1` tag (internal reference contract,
+  `scripts/release/internal_refs.py`).
+- gitleaks runs with `--redact`; secrets no longer appear in job logs or
+  in the `gitleaks.sarif` artifact.
+- pip-audit is removed from the python profile: it resolved and could
+  build the scanned project's own requirements. Dependency auditing is
+  done by OSV-Scanner (weekly) and Dependabot alerts.
+- Release binaries (gitleaks, actionlint, osv-scanner) are verified by
+  SHA-256 before use; Python tools (semgrep, zizmor, ruff) are installed
+  from hash-locked, wheel-only requirement files.
+- `actions/sarif-baseline` no longer expands expressions inside `run:`
+  scripts; zizmor now audits composite actions as well as workflows,
+  both here and in callers' repositories.
+- ruff runs with `--isolated`, so a pull request cannot disable the
+  security rules through `pyproject.toml`/`ruff.toml`.
+
+### Fixed
+
+- Scanner failures were treated as "0 findings" (`|| true`). Every
+  scanner's exit code and SARIF output are now checked; failures are
+  reported as *scan errors* and fail the run unless `scan-error: warn`.
+- gitleaks never ran successfully since v1.0.0: the shared
+  `configs/gitleaks.toml` did not load in gitleaks 8.30.1 (new, loading
+  config: `configs/gitleaks/gitleaks.toml`). zizmor never
+  produced SARIF since v1.0.0 (unsupported option). Both fixed.
+- Repository visibility is determined from the event payload, then the
+  REST API, and otherwise assumed private (SAST runs) instead of being
+  treated as public.
+- Fast pull-request runs count findings of full-scan tools (ruff, DevSkim,
+  zizmor, actionlint) as new only in files the pull request changed, so
+  pre-existing findings no longer trip `fail-on`.
+- Deep runs compare every SARIF file (all tools) with the previous
+  scheduled run and report `n/a` with a reason when no baseline is
+  available, instead of 0.
+- Language detection searches subdirectories; unknown profile names are
+  reported. `paths-ignore` items are trimmed and also applied to DevSkim.
+- actionlint results are SARIF and count towards totals and `fail-on`.
+
+### Added
+
+- Input `scan-error` (`fail` | `warn`, default `fail`).
+- `docs/MAINTAINING.md`, `AGENTS.md`, `examples/caller-private-python.yml`.
+- Dependabot cooldown (7 days) for this repository.
+
+### Changed
+
+- README, ADOPTION and TRIAGE rewritten to match the actual behaviour
+  (inputs, pinning options, per-tool "new" rules, suppressions, scan
+  errors, CODEOWNERS for scan-steering files). The documentation no
+  longer refers to the design specification kept outside this repository.
+- Tool versions: unchanged (Semgrep 1.189.0, zizmor 1.33.1, ruff 0.17.7,
+  gitleaks 8.30.1, actionlint 1.7.9, OSV-Scanner 2.7.1).
+
+### Compatibility
+
+- Runs that used to pass can now fail: scan errors fail by default, and
+  gitleaks and zizmor (previously never producing results) now report
+  findings; actionlint findings now also produce SARIF and count
+  towards `fail-on`. Callers can set `scan-error: warn` temporarily.
+- The python profile no longer produces `pip-audit.json`.
+- The maintained gitleaks config moved to `configs/gitleaks/gitleaks.toml`.
+  `configs/gitleaks.toml` stays as shipped in v1.0.2 for callers pinned
+  to v1.0.0–v1.0.2 (their workflows fetch `configs/*` through `v1` and
+  run gitleaks without `--redact`); gitleaks therefore keeps not running
+  for them. Move such callers to the new release to get secret scanning.
+
 ## [1.0.2] - 2026-12-14
 
 ### Changed
@@ -48,7 +123,9 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [1.0.0] - 2026-12-08
 
-Initial release, implementing the approved spec v0.2 (maintained by the repository owner outside this repository).
+Initial release, implementing the design specification v0.2 (kept by
+the repository owner outside this repository; not needed to use or
+maintain ci-templates).
 
 ### Added
 
@@ -82,6 +159,6 @@ Initial release, implementing the approved spec v0.2 (maintained by the reposito
 - Tool pins: Semgrep 1.188.0, zizmor 1.33.1, ruff 0.17.6,
   pip-audit 2.10.1, gitleaks 8.30.1, actionlint 1.7.9,
   OSV-Scanner 2.7.1.
-- Open pilot items (spec 12-4, 12-8): real Actions consumption
+- Open pilot items: real Actions consumption
   measurement, and whether cross-run artifact download needs
   `actions: read` on the caller stub.

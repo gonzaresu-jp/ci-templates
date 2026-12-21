@@ -1,3 +1,15 @@
+# LEGACY PATH — read only by ci-templates v1.0.0-v1.0.2 workflows.
+#
+# Workflows from those releases fetch this file through the moving `v1`
+# tag and run gitleaks WITHOUT secret masking (--redact). The content
+# below is kept as shipped in v1.0.2 (comments aside); with the gitleaks
+# version those workflows install, it does not load, so they do not run
+# gitleaks at all (unchanged behaviour). Fixing this file would make those
+# workflows start printing detected secret values into job logs and
+# artifacts. Do NOT edit it; the maintained config is
+# configs/gitleaks/gitleaks.toml. Callers on v1.0.x should move to a
+# current release (README "Pinning").
+#
 # gitleaks configuration for ci-templates (shared by all callers).
 #
 # This file extends the gitleaks default ruleset. The allowlist is
@@ -9,7 +21,7 @@
 #   - what the matched string is,
 #   - why it is not a secret,
 #   - which finding/review motivated the entry.
-# Entries without a reason comment are removed in review (spec section 8).
+# Entries without a reason comment are removed in review.
 
 title = "ci-templates shared gitleaks config"
 

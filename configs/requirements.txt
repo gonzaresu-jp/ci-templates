@@ -1,9 +1,11 @@
-# Pinned Python tool versions used by ci-templates workflows.
-# This file is the version registry for Dependabot (pip ecosystem) and
-# should be kept in sync with the versions referenced in the workflows
-# and composite actions (setup-semgrep default, hygiene, selftest,
-# security-python). Bump via Dependabot PRs with human review (spec 9).
+# Python tool version registry for ci-templates (watched by Dependabot).
+#
+# This file holds only the top-level pins. What the workflows actually
+# install are the hash-locked files in configs/locks/, generated from
+# this file by scripts/maint/lock-python-tools.sh and installed with
+# `pip install --require-hashes --only-binary=:all:`.
+# After changing a pin here (by hand or via a Dependabot PR), regenerate
+# the locks; selftest fails while a lock disagrees with this file.
 semgrep==1.189.0
 zizmor==1.33.1
 ruff==0.17.7
-pip-audit==2.10.1

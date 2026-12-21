@@ -1,0 +1,33 @@
+# Example caller stub: private repository, Python project, with path
+# exclusions and one extra Semgrep rule pack.
+# Copy to .github/workflows/security.yml in the caller repository.
+#
+# Protect this file and the scan-steering files (.gitleaksignore,
+# .semgrepignore, osv-scanner.toml, ...) with CODEOWNERS: see
+# docs/ADOPTION.md section 3.
+name: security
+on:
+  pull_request:
+  push:
+    branches: [main] # your default branch
+  schedule:
+    # Weekly deep run. Choose your own minute/hour per repository; avoid
+    # minute 0 and copying the same schedule everywhere.
+    - cron: '52 18 * * 3'
+permissions:
+  contents: read
+jobs:
+  security:
+    uses: gonzaresu-jp/ci-templates/.github/workflows/security.yml@v1
+    with:
+      profile: python
+      fail-on: none # raise to `high` after the false-positive cleanup period
+      # Excluded from Semgrep, ruff and DevSkim only (NOT from gitleaks,
+      # zizmor, actionlint or OSV-Scanner). Comma-separated.
+      paths-ignore: 'build,docs/_build,tests/fixtures/**'
+      # ONE extra Semgrep config, applied to every enabled profile.
+      # Trade-offs (registry pack vs URL vs local file): configs/semgrep/README.md
+      semgrep-config-extra: 'p/secrets'
+      # scan-error: warn  # only temporarily, e.g. during a registry outage
+    permissions:
+      contents: read

@@ -1,21 +1,22 @@
 name: hygiene
 
-# Reusable workflow: language-independent CI hygiene (spec section 6.1).
-# Runs for every caller, public or private:
+# Reusable workflow: language-independent CI hygiene (called by
+# security.yml). Runs for every caller, public or private:
 #   - gitleaks  : secret scanning (binary install, pinned; the gitleaks
 #                 *action* is not used because it carries its own EULA,
 #                 while the gitleaks binary is MIT-licensed OSS)
 #   - actionlint: workflow YAML lint for the *caller's* workflows
-#   - zizmor    : workflow security audit for the *caller's* workflows,
-#                 using the shared config from this ci-templates repo
-# Findings never fail this job; the summary job applies fail-on (spec 8).
+#   - zizmor    : security audit of the *caller's* workflows and composite
+#                 actions, using the shared config from ci-templates
+# Scanner exit codes are checked; errors and missing/invalid SARIF files
+# are scan errors (see docs/TRIAGE.md). Findings never fail this job; the
+# summary job applies fail-on.
 #
-# NOTE: the shared configs are checked out from ci-templates at the `v1`
-# release tag — the same versioning contract callers use. (Pinning the
-# config checkout to the exact commit of the calling workflow via
-# github.job_workflow_sha was considered and dropped for v1: the tag is
-# the release contract, and current actionlint does not model that
-# context property.)
+# NOTE: the shared configs (gitleaks/gitleaks.toml, zizmor.yml) are fetched from
+# ci-templates at the `templates-ref` input that security.yml resolves:
+# the release commit for releases (pinned by the release process, see
+# docs/MAINTAINING.md), or the commit under test in ci-templates' own
+# selftest. They are not read from the moving `v1` tag.
 
 on:
   workflow_call:
@@ -25,13 +26,30 @@ on:
         type: string
         required: false
         default: fast
+      templates-ref:
+        description: >-
+          Internal. ci-templates commit/tag to fetch shared scripts and
+          configs from; set by security.yml.
+        type: string
+        required: false
+        default: 'v1' # ci-templates:release-ref
     outputs:
+      status:
+        description: Always "ran"
+        value: ${{ jobs.hygiene.outputs.status }}
       total:
-        description: Total findings (gitleaks + zizmor SARIF results)
+        description: Total findings (gitleaks + actionlint + zizmor SARIF results)
         value: ${{ jobs.hygiene.outputs.total }}
       new:
-        description: New findings (fast PR = range-scoped total; otherwise baseline rules)
+        description: >-
+          New findings: fast PR = gitleaks results of the PR commit range plus
+          actionlint/zizmor results in files the PR changed; push = 0;
+          deep = diff to the previous scheduled run, or "n/a" without a
+          usable baseline
         value: ${{ jobs.hygiene.outputs.new }}
+      errors:
+        description: Number of scan errors (scanner failure, missing or invalid SARIF)
+        value: ${{ jobs.hygiene.outputs.errors }}
 
 permissions:
   contents: read
@@ -41,8 +59,10 @@ jobs:
     name: hygiene
     runs-on: ubuntu-latest
     outputs:
-      total: ${{ steps.count.outputs.total }}
-      new: ${{ steps.count.outputs.new }}
+      status: ${{ steps.collect.outputs.status }}
+      total: ${{ steps.collect.outputs.total }}
+      new: ${{ steps.collect.outputs.new }}
+      errors: ${{ steps.collect.outputs.errors }}
     steps:
       - name: Checkout caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,32 +70,29 @@ jobs:
           fetch-depth: 0 # gitleaks scans git history / ranges
           persist-credentials: false
 
-      # The shared configs (gitleaks.toml, zizmor.yml) live in ci-templates.
-      # Check out ci-templates at the v1 release tag (see header note).
-      - name: Checkout ci-templates configs
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: gonzaresu-jp/ci-templates
-          ref: v1
-          path: .ci-templates
-          persist-credentials: false
+      # Shared scripts and configs come from ci-templates at the ref that
+      # security.yml resolved (release SHA for releases, the commit under
+      # test for ci-templates' own selftest). They are fetched outside the
+      # workspace so that no scanner sees them as part of the caller repo.
+      - name: Fetch ci-templates scripts and configs
+        env:
+          TEMPLATES_REF: ${{ inputs.templates-ref }}
+        run: |
+          case "$TEMPLATES_REF" in
+            ''|-*|*[!A-Za-z0-9._/-]*) echo "::error::invalid templates-ref '$TEMPLATES_REF'"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/ci-templates"
+          git init -q "$dir"
+          git -C "$dir" fetch -q --depth 1 https://github.com/gonzaresu-jp/ci-templates.git "$TEMPLATES_REF"
+          git -C "$dir" checkout -q --detach FETCH_HEAD
+          echo "ci-templates $(git -C "$dir" rev-parse HEAD) (ref: $TEMPLATES_REF)"
 
+      # Versions and SHA-256 digests live in ci-templates' configs/
+      # (tools/binaries.lock, locks/*.txt); the script verifies them.
       - name: Install pinned tools (gitleaks, actionlint, zizmor)
         run: |
-          mkdir -p "$RUNNER_TEMP/bin" sarif-out
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" \
-            | tar -xz -C "$RUNNER_TEMP/bin" gitleaks
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.9/actionlint_1.7.9_linux_amd64.tar.gz" \
-            | tar -xz -C "$RUNNER_TEMP/bin" actionlint
-          python3 -m pip install --user "zizmor==1.33.1"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          # GITHUB_PATH additions apply from the next step, so extend
-          # PATH for this step's version checks as well.
-          export PATH="$RUNNER_TEMP/bin:$HOME/.local/bin:$PATH"
-          gitleaks version
-          actionlint -version
-          zizmor --version
+          mkdir -p sarif-out
+          bash "$RUNNER_TEMP/ci-templates/scripts/ci/install-tools.sh" gitleaks actionlint zizmor
 
       - name: Run gitleaks
         env:
@@ -86,78 +103,110 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.after }}
         run: |
-          # Spec 6.3: fast = changed range only, deep = full history.
+          ct="$RUNNER_TEMP/ci-templates"
+          has_commit() { [ -n "$1" ] && git cat-file -e "$1^{commit}" 2>/dev/null; }
+          # fast = changed range only, deep = full history.
+          # gitleaks exits 0 when its --log-opts range does not resolve, so
+          # the range is checked here; scanning nothing must not look clean.
           log_opts=()
           if [ "$MODE" = "fast" ]; then
-            if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              if ! has_commit "$BASE_SHA" || ! has_commit "$HEAD_SHA"; then
+                python3 "$ct/scripts/ci/results.py" check --job hygiene --tool gitleaks \
+                  --fail "pull request range ${BASE_SHA}..${HEAD_SHA} is not available in the clone"
+                exit 0
+              fi
               log_opts=(--log-opts="$BASE_SHA..$HEAD_SHA")
-            elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && has_commit "$BEFORE"; then
               log_opts=(--log-opts="$BEFORE..$AFTER")
             else
+              # New branch, force push (old head gone) or other events:
+              # scan the latest commits instead of nothing.
+              echo "gitleaks: no usable push range; scanning the last 50 commits"
               log_opts=(--log-opts="--max-count=50")
             fi
           fi
-          # gitleaks exits 1 when leaks are found; findings are data for the
-          # summary job, so this step never fails.
+          # --redact (= 100%) masks the secret value in the log AND in the
+          # SARIF report (region.snippet becomes "REDACTED"; verified with
+          # gitleaks 8.30.1). The SARIF is uploaded as an artifact, so it
+          # must never carry the raw secret.
+          # --exit-code 0: findings exit 0, so any non-zero exit is an error.
+          # The repository's .gitleaksignore (fingerprint list) is honoured;
+          # protect it with CODEOWNERS (docs/ADOPTION.md).
+          rc=0
           gitleaks git \
-            --config .ci-templates/configs/gitleaks.toml \
+            --redact \
+            --no-banner \
+            --exit-code 0 \
+            --config "$ct/configs/gitleaks/gitleaks.toml" \
             --report-format sarif \
             --report-path sarif-out/gitleaks.sarif \
             "${log_opts[@]}" \
-            . || true
+            . || rc=$?
+          python3 "$ct/scripts/ci/results.py" check --job hygiene --tool gitleaks --rc "$rc" --ok 0 --sarif sarif-out/gitleaks.sarif
 
       - name: Run actionlint (caller workflows)
         run: |
-          # actionlint only inspects ./.github/workflows of the caller repo.
-          actionlint -oneline > sarif-out/actionlint.txt 2>&1 || true
-          cat sarif-out/actionlint.txt || true
+          ct="$RUNNER_TEMP/ci-templates"
+          # actionlint inspects ./.github/workflows of the caller repo.
+          # Exit 0 = clean, 1 = problems found, 2/3 = usage or fatal error.
+          rc=0
+          actionlint -format '{{json .}}' > "$RUNNER_TEMP/actionlint.json" || rc=$?
+          if [ "$rc" -le 1 ]; then
+            python3 "$ct/scripts/ci/results.py" actionlint-sarif "$RUNNER_TEMP/actionlint.json" sarif-out/actionlint.sarif
+          else
+            cat "$RUNNER_TEMP/actionlint.json"
+          fi
+          python3 "$ct/scripts/ci/results.py" check --job hygiene --tool actionlint --rc "$rc" --ok 0,1 --sarif sarif-out/actionlint.sarif
 
-      - name: Run zizmor (caller workflows)
+      - name: Run zizmor (caller workflows and composite actions)
+        env:
+          ZIZMOR_CONFIG: ${{ runner.temp }}/ci-templates/configs/zizmor.yml
         run: |
-          # Without a GH_TOKEN, zizmor skips its online audits; no secrets
-          # are required anywhere in ci-templates.
+          ct="$RUNNER_TEMP/ci-templates"
+          # --offline: no online audits and no GitHub API use, whatever
+          # tokens the environment holds; no secrets are required anywhere
+          # in ci-templates.
+          # Scope: every workflow and every composite action (action.yml,
+          # e.g. under .github/actions/) in the caller repository; files
+          # ignored by .gitignore are skipped.
+          # zizmor has no --output option: SARIF goes to stdout.
+          # --no-exit-codes: findings exit 0, so non-zero means failure.
+          rc=0
           zizmor \
             --persona=regular \
-            --config .ci-templates/configs/zizmor.yml \
+            --no-exit-codes \
+            --offline \
+            --config "$ZIZMOR_CONFIG" \
+            --collect=workflows,actions \
             --format sarif \
-            --output sarif-out/zizmor.sarif \
-            .github/workflows || true
+            . > sarif-out/zizmor.sarif || rc=$?
+          python3 "$ct/scripts/ci/results.py" check --job hygiene --tool zizmor --rc "$rc" --ok 0 --sarif sarif-out/zizmor.sarif
 
-      - name: Count findings
-        id: count
+      - name: Fetch previous deep-run artifact (deep only)
+        if: inputs.mode == 'deep'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash "$RUNNER_TEMP/ci-templates/scripts/ci/fetch-baseline.sh" security-sarif-hygiene- "$RUNNER_TEMP/baseline"
+
+      - name: Collect results
+        id: collect
         env:
           MODE: ${{ inputs.mode }}
           EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 - <<'PY'
-          import glob, json, os
-          total = 0
-          for path in glob.glob('sarif-out/*.sarif'):
-              try:
-                  with open(path, encoding='utf-8') as fh:
-                      data = json.load(fh)
-                  total += sum(len(run.get('results', [])) for run in data.get('runs', []))
-              except Exception:
-                  pass
-          mode = os.environ.get('MODE', 'fast')
-          event = os.environ.get('EVENT_NAME', '')
-          if mode == 'deep':
-              new = 0
-              retention = '30'
-          elif event == 'pull_request':
-              new = total
-              retention = '7'
-          else:
-              new = 0
-              retention = '7'
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
-              fh.write(f"total={total}\nnew={new}\nretention={retention}\n")
-          print(f"hygiene: total={total} new={new}")
-          PY
+          python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" collect --job hygiene \
+            --expect gitleaks.sarif,actionlint.sarif,zizmor.sarif \
+            --range-scoped gitleaks.sarif \
+            --baseline-dir "$RUNNER_TEMP/baseline"
 
       - name: Upload SARIF artifact
-        uses: gonzaresu-jp/ci-templates/actions/upload-sarif-artifact@v1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-sarif-hygiene-${{ github.sha }}
           path: sarif-out
-          retention-days: ${{ steps.count.outputs.retention || '7' }}
+          retention-days: ${{ steps.collect.outputs.retention }}
+          if-no-files-found: error

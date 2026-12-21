@@ -1,12 +1,14 @@
 name: security-js-ts
 
-# Reusable workflow: JS/TS SAST profile (spec section 6.2).
+# Reusable workflow: JS/TS SAST profile (called by security.yml).
 # - Public caller repository: SAST is skipped entirely. CodeQL default
 #   setup (repository settings, outside this template) covers public repos.
 # - Private caller repository: Semgrep CE with p/javascript, p/typescript
-#   and p/security-audit. No build is performed.
-# Findings never fail this job; the entry workflow's summary job applies
-# the fail-on policy (spec section 8).
+#   and p/security-audit. No build is performed and no caller code runs.
+# Scanner exit codes are checked: an error, a crash or a missing/invalid
+# SARIF file is recorded as a scan error (scripts/ci/results.py check)
+# and reported by the summary job. Findings themselves never fail this
+# job; the summary job applies the fail-on policy.
 
 on:
   workflow_call:
@@ -16,23 +18,45 @@ on:
         type: string
         required: false
         default: fast
+      visibility:
+        description: >-
+          public | private, decided by the entry workflow's detect job.
+          Empty = fall back to the event payload (private only if it says so).
+        type: string
+        required: false
+        default: ''
       paths-ignore:
-        description: Comma-separated paths/globs to exclude from scanning
+        description: Comma-separated paths/globs to exclude (Semgrep)
         type: string
         required: false
         default: ''
       semgrep-config-extra:
-        description: Additional Semgrep config (registry pack, URL or local path)
+        description: One additional Semgrep config (registry pack, URL or local path)
         type: string
         required: false
         default: ''
+      templates-ref:
+        description: >-
+          Internal. ci-templates commit/tag to fetch shared scripts and
+          configs from; set by security.yml.
+        type: string
+        required: false
+        default: 'v1' # ci-templates:release-ref
     outputs:
+      status:
+        description: ran | skipped (skipped = public repository, SAST covered by CodeQL)
+        value: ${{ jobs.scan.outputs.status }}
       total:
         description: Total findings in this profile's SARIF files
         value: ${{ jobs.scan.outputs.total }}
       new:
-        description: New findings (fast PR = baseline-scoped total; deep = baseline diff; otherwise 0)
+        description: >-
+          New findings: fast PR = Semgrep's baseline-scoped results;
+          push = 0; deep = diff to the previous scheduled run, or "n/a" without a usable baseline
         value: ${{ jobs.scan.outputs.new }}
+      errors:
+        description: Number of scan errors (scanner failure, missing or invalid SARIF)
+        value: ${{ jobs.scan.outputs.errors }}
 
 permissions:
   contents: read
@@ -42,15 +66,18 @@ jobs:
     name: js-ts
     runs-on: ubuntu-latest
     outputs:
-      total: ${{ steps.count.outputs.total }}
-      new: ${{ steps.count.outputs.new }}
+      status: ${{ steps.collect.outputs.status }}
+      total: ${{ steps.collect.outputs.total }}
+      new: ${{ steps.collect.outputs.new }}
+      errors: ${{ steps.collect.outputs.errors }}
     steps:
       - name: Gate on repository visibility
         id: gate
         env:
+          VISIBILITY: ${{ inputs.visibility }}
           IS_PRIVATE: ${{ github.event.repository.private }}
         run: |
-          if [ "$IS_PRIVATE" = "true" ]; then
+          if [ "$VISIBILITY" = "private" ] || { [ -z "$VISIBILITY" ] && [ "$IS_PRIVATE" = "true" ]; }; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -61,16 +88,31 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # full history for Semgrep --baseline-commit
+          fetch-depth: 0 # full history for Semgrep --baseline-commit and the PR file list
           persist-credentials: false
 
-      # Composite actions cannot be referenced by local path from a reusable
-      # workflow in another repository, so ci-templates' own actions are
-      # referenced by full repository path at the release tag (v1).
-      # Keep this ref in sync with the ci-templates release process (README).
-      - name: Setup Semgrep
+      # Shared scripts and configs come from ci-templates at the ref that
+      # security.yml resolved (release SHA for releases, the commit under
+      # test for ci-templates' own selftest). They are fetched outside the
+      # workspace so that no scanner sees them as part of the caller repo.
+      - name: Fetch ci-templates scripts and configs
+        env:
+          TEMPLATES_REF: ${{ inputs.templates-ref }}
+        run: |
+          case "$TEMPLATES_REF" in
+            ''|-*|*[!A-Za-z0-9._/-]*) echo "::error::invalid templates-ref '$TEMPLATES_REF'"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/ci-templates"
+          git init -q "$dir"
+          git -C "$dir" fetch -q --depth 1 https://github.com/gonzaresu-jp/ci-templates.git "$TEMPLATES_REF"
+          git -C "$dir" checkout -q --detach FETCH_HEAD
+          echo "ci-templates $(git -C "$dir" rev-parse HEAD) (ref: $TEMPLATES_REF)"
+
+      # Versions and hashes: ci-templates configs/requirements.txt and
+      # configs/locks/; the script verifies every package hash.
+      - name: Install pinned tools (semgrep; hash-locked)
         if: steps.gate.outputs.run == 'true'
-        uses: gonzaresu-jp/ci-templates/actions/setup-semgrep@v1
+        run: bash "$RUNNER_TEMP/ci-templates/scripts/ci/install-tools.sh" semgrep
 
       - name: Run Semgrep (JS/TS)
         if: steps.gate.outputs.run == 'true'
@@ -89,72 +131,51 @@ jobs:
           if [ -n "$CONFIG_EXTRA" ]; then
             args+=(--config "$CONFIG_EXTRA")
           fi
-          if [ -n "$PATHS_IGNORE" ]; then
-            IFS=',' read -ra items <<< "$PATHS_IGNORE"
-            for item in "${items[@]}"; do
-              [ -n "$item" ] && args+=(--exclude "$item")
-            done
-          fi
-          # Spec 7.1-1: in fast mode on a pull request, only findings that
-          # are new relative to the PR base count as "new".
+          mapfile -t ignores < <(python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" paths "$PATHS_IGNORE")
+          for item in "${ignores[@]}"; do
+            args+=(--exclude "$item")
+          done
+          # Fast mode on a pull request: only findings that are new
+          # relative to the PR base are reported.
           if [ "$MODE" = "fast" ] && [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
             args+=(--baseline-commit "$BASE_SHA")
           fi
-          semgrep scan "${args[@]}" . || true
+          # Without --error, Semgrep exits 0 with or without findings; any
+          # other exit code is an error (it may still write a SARIF file).
+          rc=0
+          semgrep scan "${args[@]}" . || rc=$?
+          python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" check --job js-ts --tool semgrep --rc "$rc" --ok 0 --sarif sarif-out/semgrep-js-ts.sarif
 
-      - name: Baseline comparison (deep only)
-        id: baseline
-        if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true' && hashFiles('sarif-out/semgrep-js-ts.sarif') != ''
-        uses: gonzaresu-jp/ci-templates/actions/sarif-baseline@v1
-        with:
-          current-sarif: sarif-out/semgrep-js-ts.sarif
-          artifact-name-prefix: security-sarif-js-ts-
-
-      - name: Collect new-findings report
+      - name: Fetch previous deep-run artifact (deep only)
         if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true'
-        run: |
-          if [ -f sarif-new-findings.json ]; then
-            cp sarif-new-findings.json sarif-out/new-findings-js-ts.json
-          fi
-
-      - name: Count findings
-        id: count
         env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash "$RUNNER_TEMP/ci-templates/scripts/ci/fetch-baseline.sh" security-sarif-js-ts- "$RUNNER_TEMP/baseline"
+
+      - name: Collect results
+        id: collect
+        env:
+          RUN: ${{ steps.gate.outputs.run }}
           MODE: ${{ inputs.mode }}
           EVENT_NAME: ${{ github.event_name }}
-          BASELINE_NEW: ${{ steps.baseline.outputs.new-count }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 - <<'PY'
-          import glob, json, os
-          total = 0
-          for path in glob.glob('sarif-out/*.sarif'):
-              try:
-                  with open(path, encoding='utf-8') as fh:
-                      data = json.load(fh)
-                  total += sum(len(run.get('results', [])) for run in data.get('runs', []))
-              except Exception:
-                  pass
-          mode = os.environ.get('MODE', 'fast')
-          event = os.environ.get('EVENT_NAME', '')
-          baseline_new = os.environ.get('BASELINE_NEW', '')
-          if mode == 'deep':
-              new = int(baseline_new) if baseline_new.isdigit() else 0
-              retention = '30'
-          elif event == 'pull_request':
-              new = total  # SARIF is baseline-scoped in fast PR mode
-              retention = '7'
-          else:
-              new = 0  # push events: findings are treated as existing (spec 8)
-              retention = '7'
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
-              fh.write(f"total={total}\nnew={new}\nretention={retention}\n")
-          print(f"js-ts: total={total} new={new}")
-          PY
+          if [ "$RUN" != "true" ]; then
+            python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" collect --job js-ts --skipped "public repository: SAST is covered by CodeQL default setup"
+          else
+            python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" collect --job js-ts \
+              --expect semgrep-js-ts.sarif \
+              --range-scoped semgrep-js-ts.sarif \
+              --baseline-dir "$RUNNER_TEMP/baseline"
+          fi
 
       - name: Upload SARIF artifact
         if: steps.gate.outputs.run == 'true'
-        uses: gonzaresu-jp/ci-templates/actions/upload-sarif-artifact@v1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-sarif-js-ts-${{ github.sha }}
           path: sarif-out
-          retention-days: ${{ steps.count.outputs.retention || '7' }}
+          retention-days: ${{ steps.collect.outputs.retention }}
+          if-no-files-found: error
