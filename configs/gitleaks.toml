@@ -9,7 +9,11 @@
 #   - what the matched string is,
 #   - why it is not a secret,
 #   - which finding/review motivated the entry.
-# Entries without a reason comment are removed in review (spec section 8).
+# Entries without a reason comment are removed in review.
+#
+# Secret masking is NOT configured here: gitleaks has no config-file
+# switch for it. hygiene.yml always passes --redact so that neither the
+# job log nor the uploaded SARIF artifact contains the raw secret value.
 
 title = "ci-templates shared gitleaks config"
 

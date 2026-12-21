@@ -99,7 +99,13 @@ jobs:
           fi
           # gitleaks exits 1 when leaks are found; findings are data for the
           # summary job, so this step never fails.
+          # --redact (= 100%) masks the secret value in the log AND in the
+          # SARIF report (region.snippet becomes "REDACTED"; verified with
+          # gitleaks 8.30.1). The SARIF is uploaded as an artifact, so it
+          # must never carry the raw secret.
           gitleaks git \
+            --redact \
+            --no-banner \
             --config .ci-templates/configs/gitleaks.toml \
             --report-format sarif \
             --report-path sarif-out/gitleaks.sarif \
