@@ -12,7 +12,7 @@ or a path inside their own repository).
 | js-ts | `p/javascript`, `p/typescript`, `p/security-audit` | Per spec section 6.2 |
 | csharp | `p/csharp` | Plus Microsoft DevSkim (separate step, not Semgrep) |
 | java | `p/java` | Minimal configuration in v1 |
-| python | `p/python` | Plus ruff `S` rules and pip-audit (separate steps) |
+| python | `p/python` | Plus ruff `S` rules (separate step) |
 
 ## Exclusions
 

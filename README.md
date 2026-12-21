@@ -9,7 +9,7 @@ distributed as reusable workflows from one central repository.
   dependency audits on top.
 - **Private repositories**: CodeQL requires a paid GitHub Code Security
   licence, so ci-templates runs a free OSS alternative stack instead —
-  Semgrep CE, Microsoft DevSkim, ruff, pip-audit, gitleaks, zizmor and
+  Semgrep CE, Microsoft DevSkim, ruff, gitleaks, zizmor and
   OSV-Scanner — and reports results as SARIF artifacts plus a job
   summary (the GitHub Security tab is a paid gate for private repos).
 

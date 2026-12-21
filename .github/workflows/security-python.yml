@@ -3,7 +3,14 @@ name: security-python
 # Reusable workflow: Python SAST profile (spec section 6.2).
 # - Public caller repository: SAST is skipped (CodeQL default setup covers it).
 # - Private caller repository: Semgrep CE (p/python) + ruff security rules
-#   (S) + pip-audit. No build/install of the caller's project is performed.
+#   (S). Both are static analysers: no build/install of the caller's
+#   project is performed and no caller code is executed.
+# - Dependency auditing is NOT done here. pip-audit was removed because it
+#   resolves/installs the caller's requirements (local paths, URLs, sdists
+#   in requirements.txt / pyproject.toml), which can run the build backend
+#   of untrusted pull-request code inside the scanning job. Python
+#   dependencies are covered by OSV-Scanner (deps.yml, deep mode, reads
+#   lockfiles without executing code) and by Dependabot alerts.
 # Findings never fail this job; the summary job applies fail-on (spec 8).
 
 on:
@@ -52,7 +59,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Public repository: Python SAST is covered by CodeQL default setup; skipping Semgrep/ruff/pip-audit."
+            echo "Public repository: Python SAST is covered by CodeQL default setup; skipping Semgrep/ruff."
           fi
 
       - name: Checkout caller repository
@@ -68,10 +75,10 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         uses: gonzaresu-jp/ci-templates/actions/setup-semgrep@v1
 
-      - name: Install ruff and pip-audit (pinned)
+      - name: Install ruff (pinned)
         if: steps.gate.outputs.run == 'true'
         run: |
-          python3 -m pip install --user "ruff==0.17.7" "pip-audit==2.10.1"
+          python3 -m pip install --user "ruff==0.17.7"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Run Semgrep (Python)
@@ -115,22 +122,6 @@ jobs:
           fi
           ruff check "${args[@]}" . || true
 
-      - name: Run pip-audit
-        if: steps.gate.outputs.run == 'true'
-        run: |
-          mkdir -p sarif-out
-          # Prefer an explicit requirements file; fall back to auditing the
-          # project in the repository root (pyproject.toml). Failures are
-          # non-fatal in v1: findings are data for the summary, and auditing
-          # an environment without a lockfile can legitimately error.
-          if [ -f requirements.txt ]; then
-            pip-audit -r requirements.txt --format json --output sarif-out/pip-audit.json || true
-          elif [ -f pyproject.toml ]; then
-            pip-audit . --format json --output sarif-out/pip-audit.json || true
-          else
-            echo "No requirements.txt or pyproject.toml; skipping pip-audit."
-          fi
-
       - name: Baseline comparison (deep only)
         id: baseline
         if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true' && hashFiles('sarif-out/semgrep-python.sarif') != ''
@@ -161,15 +152,6 @@ jobs:
                   with open(path, encoding='utf-8') as fh:
                       data = json.load(fh)
                   total += sum(len(run.get('results', [])) for run in data.get('runs', []))
-              except Exception:
-                  pass
-          # pip-audit JSON is not SARIF; count its vulnerabilities too.
-          pa = 'sarif-out/pip-audit.json'
-          if os.path.isfile(pa):
-              try:
-                  with open(pa, encoding='utf-8') as fh:
-                      data = json.load(fh)
-                  total += sum(len(dep.get('vulns', [])) for dep in data.get('dependencies', []))
               except Exception:
                   pass
           mode = os.environ.get('MODE', 'fast')

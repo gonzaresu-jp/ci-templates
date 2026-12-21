@@ -6,8 +6,7 @@
   per-job totals, new vs existing counts, and a per-SARIF-file severity
   table. This is the primary reading surface.
 - **Artifacts** named `security-sarif-<profile>-<commit SHA>` on the same
-  run: the raw SARIF files (plus `pip-audit.json` for Python and
-  `actionlint.txt` for hygiene). Retention: fast runs 7 days, deep runs
+  run: the raw SARIF files (plus `actionlint.txt` for hygiene). Retention: fast runs 7 days, deep runs
   30 days.
 - There is deliberately **no** upload to the GitHub Security tab:
   public repositories get CodeQL alerts there from default setup, and
@@ -49,7 +48,7 @@ centralised, with reasons, so it can be audited later (spec section 8):
    "no code comments" rule, because Semgrep has no central allowlist.
 3. **zizmor / actionlint**: fix the workflow if the finding is real;
    otherwise record the exception in `configs/zizmor.yml` with a comment.
-4. **OSV-Scanner / pip-audit**: a vulnerable dependency is fixed by
+4. **OSV-Scanner**: a vulnerable dependency is fixed by
    updating it (Dependabot alerts track this), not by allowlisting.
 
 When reporting CI results to the project owner, group findings by count
