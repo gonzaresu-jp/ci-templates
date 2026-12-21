@@ -103,7 +103,7 @@ jobs:
       - name: Resolve ci-templates ref for shared scripts and configs
         id: ref
         env:
-          RELEASE_REF: 'v1' # ci-templates:release-ref
+          RELEASE_REF: 'a0db8889b247fc8febd3252ca959c55f38885fc9' # ci-templates:release-ref
         run: |
           if [ "$GITHUB_REPOSITORY" = "gonzaresu-jp/ci-templates" ]; then
             ref="$GITHUB_SHA"
