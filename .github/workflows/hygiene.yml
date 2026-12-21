@@ -32,7 +32,7 @@ on:
           configs from; set by security.yml.
         type: string
         required: false
-        default: 'v1' # ci-templates:release-ref
+        default: 'a92bbfd7b511c7f6552de1c140d35b0f3b2236b5' # ci-templates:release-ref
     outputs:
       status:
         description: Always "ran"

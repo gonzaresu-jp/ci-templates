@@ -6,6 +6,8 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-21
+
 ### Security
 
 - gitleaks findings are counted as SARIF `error` (= high) when ci-templates
