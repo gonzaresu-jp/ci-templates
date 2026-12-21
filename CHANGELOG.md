@@ -6,6 +6,8 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-21
+
 ### Security
 
 - gitleaks findings are counted as SARIF `error` (= high) when ci-templates
@@ -23,6 +25,10 @@ release; every tag move (including rollbacks) is recorded here.
 - Callers with `fail-on: high` (or `critical`) will now fail pull requests
   that introduce a gitleaks finding; previously only `fail-on: medium`
   gated secrets.
+
+### Tag moves
+
+- `v1` moved from `v1.1.0` (daa5ef4) to `v1.1.1` (679b49b) on 2026-12-21.
 
 ## [1.1.0] - 2026-12-21
 
