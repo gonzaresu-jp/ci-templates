@@ -4,8 +4,8 @@ name: deps
 # Called by the entry workflow only in deep mode (weekly schedule), because
 # Dependabot alerts already cover pull requests (spec section 12-3).
 #
-# Implementation note: this uses the OSV-Scanner *binary* (v2.7.1, pinned,
-# release asset verified) rather than google/osv-scanner-action's reusable
+# Implementation note: this uses the OSV-Scanner *binary* (pinned and
+# SHA-256 verified via configs/tools/binaries.lock) rather than google/osv-scanner-action's reusable
 # workflow, because that reusable workflow uploads SARIF to the GitHub
 # Security tab (which needs security-events: write and is a paid gate for
 # private repositories). ci-templates' contract is SARIF-as-artifact only
@@ -68,17 +68,10 @@ jobs:
           git -C "$dir" checkout -q --detach FETCH_HEAD
           echo "ci-templates $(git -C "$dir" rev-parse HEAD) (ref: $TEMPLATES_REF)"
 
-      - name: Install OSV-Scanner (pinned binary)
+      - name: Install OSV-Scanner (pinned binary, SHA-256 verified)
         run: |
-          mkdir -p "$RUNNER_TEMP/bin" sarif-out
-          curl -fsSL -o "$RUNNER_TEMP/bin/osv-scanner" \
-            "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64"
-          chmod +x "$RUNNER_TEMP/bin/osv-scanner"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          # GITHUB_PATH additions apply from the next step, so extend
-          # PATH for this step's version check as well.
-          export PATH="$RUNNER_TEMP/bin:$PATH"
-          osv-scanner --version
+          mkdir -p sarif-out
+          bash "$RUNNER_TEMP/ci-templates/scripts/ci/install-tools.sh" osv-scanner
 
       - name: Run OSV-Scanner
         run: |

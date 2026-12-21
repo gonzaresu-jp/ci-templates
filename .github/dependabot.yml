@@ -1,9 +1,14 @@
-# Dependabot for ci-templates itself (spec section 9).
+# Dependabot for ci-templates itself.
 # - github-actions: keeps the SHA-pinned third-party actions up to date,
 #   including the ones inside this repository's composite actions
 #   (actions/*/action.yml), which the root directory alone does not cover.
-# - pip: keeps the pinned Python tool versions in configs/requirements.txt
-#   up to date.
+# - pip: bumps the top-level Python tool pins in configs/requirements.txt.
+#   The hash locks in configs/locks/ are NOT updated by Dependabot: before
+#   merging such a PR, regenerate them with
+#   scripts/maint/lock-python-tools.sh on the PR branch (selftest fails
+#   until the locks match the registry).
+# - Not covered at all: the release binaries in configs/tools/binaries.lock
+#   (gitleaks, actionlint, osv-scanner); see docs/MAINTAINING.md.
 # All Dependabot PRs require human review before merging.
 
 version: 2

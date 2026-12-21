@@ -93,19 +93,9 @@ jobs:
           git -C "$dir" checkout -q --detach FETCH_HEAD
           echo "ci-templates $(git -C "$dir" rev-parse HEAD) (ref: $TEMPLATES_REF)"
 
-      - name: Install Semgrep (pinned)
+      - name: Install pinned tools (semgrep, ruff; hash-locked)
         if: steps.gate.outputs.run == 'true'
-        run: |
-          python3 -m pip install --user "semgrep==1.189.0"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.local/bin:$PATH"
-          semgrep --version
-
-      - name: Install ruff (pinned)
-        if: steps.gate.outputs.run == 'true'
-        run: |
-          python3 -m pip install --user "ruff==0.17.7"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        run: bash "$RUNNER_TEMP/ci-templates/scripts/ci/install-tools.sh" semgrep ruff
 
       - name: Run Semgrep (Python)
         if: steps.gate.outputs.run == 'true'
