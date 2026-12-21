@@ -6,8 +6,9 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [Unreleased]
 
-Fixes for the review of 2026-12-21 (Refs #7–#12). Version number to be
-decided at release time.
+## [1.1.0] - 2026-12-21
+
+Fixes for the review of 2026-12-21 (Refs #7–#12, #22).
 
 ### Security
 
@@ -82,6 +83,10 @@ decided at release time.
   to v1.0.0–v1.0.2 (their workflows fetch `configs/*` through `v1` and
   run gitleaks without `--redact`); gitleaks therefore keeps not running
   for them. Move such callers to the new release to get secret scanning.
+
+### Tag moves
+
+- `v1` moved from `v1.0.2` (96e57d8) to `v1.1.0` (daa5ef4) on 2026-12-21.
 
 ## [1.0.2] - 2026-12-14
 
