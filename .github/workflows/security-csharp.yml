@@ -155,14 +155,17 @@ jobs:
           echo "globs=$(python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" paths --devskim "$PATHS_IGNORE")" >> "$GITHUB_OUTPUT"
 
       # Microsoft DevSkim via the official Docker-based action, pinned by
-      # commit SHA (v1.0.16). Input names follow that version's action.yml:
+      # commit SHA (upstream v1 tag). That commit's Dockerfile installs a
+      # fixed DevSkim CLI version (1.0.90), so the rule set no longer
+      # drifts between runs; scripts/maint/check-tool-pins.py guards this
+      # pin. Input names follow that version's action.yml:
       # output-filename / output-directory are relative to
       # GITHUB_WORKSPACE; ignore-globs is a comma-separated list (the
       # action's defaults are repeated because setting it replaces them).
       - name: Run DevSkim
         id: devskim
         if: steps.gate.outputs.run == 'true'
-        uses: microsoft/DevSkim-Action@4b5047945a44163b94642a1cecc0d93a3f428cc6 # v1.0.16
+        uses: microsoft/DevSkim-Action@734c6ed89671b1c7a5211ed334c79db261e3f221 # v1 (DevSkim CLI 1.0.90)
         with:
           output-filename: devskim.sarif
           output-directory: sarif-out

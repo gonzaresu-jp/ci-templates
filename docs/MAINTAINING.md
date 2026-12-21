@@ -107,7 +107,7 @@ commit, which is already in release form.
 | semgrep, zizmor, ruff | `configs/requirements.txt` → `configs/locks/<tool>.txt` | `pip --require-hashes --only-binary=:all:` | Dependabot pip PR **+ regenerate the lock** |
 | gitleaks, actionlint, osv-scanner | `configs/tools/binaries.lock` | SHA-256 of the release asset | by hand (Dependabot does not watch this file) |
 | third-party actions | `uses: …@<sha> # vX` in workflows and `actions/*` | commit SHA | Dependabot github-actions PR |
-| DevSkim CLI | not pinned (installed by `microsoft/DevSkim-Action`) | — | upstream (known gap) |
+| DevSkim CLI 1.0.90 | `microsoft/DevSkim-Action@734c6ed…` in `security-csharp.yml` (its Dockerfile pins `--version 1.0.90`); guarded by `check-tool-pins.py` | commit SHA | by hand: verify the new commit's Dockerfile pins the CLI, then update the guard constants |
 
 `python3 scripts/maint/check-tool-pins.py` (selftest) fails when the
 registry and a lock disagree, when `binaries.lock` is malformed, or when

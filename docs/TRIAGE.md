@@ -78,9 +78,11 @@ Notes:
   `fail-on: high` fails when a new finding has SARIF level `error`;
   `fail-on: medium` also fails on `warning`. `fail-on: critical` is the
   same as `high` (SARIF has no separate critical level).
-- Tool levels worth knowing: gitleaks findings are reported at
-  `warning` (so only `fail-on: medium` gates them); actionlint findings
-  are reported at `warning`.
+- Tool levels worth knowing: gitleaks itself reports findings at
+  `warning`, but ci-templates counts them as `error` when aggregating,
+  so `fail-on: high` gates a newly committed secret (the SARIF artifact
+  keeps gitleaks' own level). actionlint findings are reported at
+  `warning`.
 - Default is `none` (report only). Raise per project after the
   false-positive cleanup period.
 

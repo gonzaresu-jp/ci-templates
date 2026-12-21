@@ -6,6 +6,24 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [Unreleased]
 
+### Security
+
+- gitleaks findings are counted as SARIF `error` (= high) when ci-templates
+  aggregates results, so `fail-on: high` now gates a newly committed
+  secret. gitleaks itself reports them at `warning` (= medium); the SARIF
+  artifact is unchanged.
+- DevSkim CLI is pinned: `microsoft/DevSkim-Action` is updated to the
+  upstream commit (v1 tag) whose Dockerfile installs DevSkim CLI 1.0.90
+  with a fixed `--version`. Previously the CLI was installed unpinned and
+  the rule set could change between runs. `check-tool-pins.py` guards the
+  pin.
+
+### Compatibility
+
+- Callers with `fail-on: high` (or `critical`) will now fail pull requests
+  that introduce a gitleaks finding; previously only `fail-on: medium`
+  gated secrets.
+
 ## [1.1.0] - 2026-12-21
 
 Fixes for the review of 2026-12-21 (Refs #7–#12, #22).
