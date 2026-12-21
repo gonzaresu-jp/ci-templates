@@ -21,11 +21,17 @@ title = "ci-templates shared gitleaks config"
 # Use the built-in default ruleset as the base.
 useDefault = true
 
-[allowlist]
-description = "Shared allowlist (empty by default; see header for the rules)"
+# Shared allowlist: intentionally NONE in v1.
+#
+# Do not add an empty allowlist table: gitleaks 8.30.1 refuses to load a
+# config whose allowlist has no commits/paths/regexes/stopwords ("Failed
+# to load config"). v1.0.0-v1.0.2 shipped exactly that, so gitleaks never
+# ran for any caller and the error was hidden by `|| true`. hygiene.yml
+# now treats such a failure as a scan error.
+#
 # Example shape only — do not uncomment without a reason comment:
+# [[allowlists]]
+# description = "what the matched string is and why it is not a secret"
 # regexes = [
 #   '''example-public-test-fixture-key''',
 # ]
-paths = []
-stopwords = []

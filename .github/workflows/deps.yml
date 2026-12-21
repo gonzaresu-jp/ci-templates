@@ -1,15 +1,18 @@
 name: deps
 
-# Reusable workflow: dependency audit with OSV-Scanner (spec section 6.1).
-# Called by the entry workflow only in deep mode (weekly schedule), because
-# Dependabot alerts already cover pull requests (spec section 12-3).
+# Reusable workflow: dependency audit with OSV-Scanner (called by
+# security.yml). Called only in deep mode (weekly schedule), because
+# Dependabot alerts already cover pull requests. This is also the only
+# dependency audit for Python projects (pip-audit is not used: it would
+# install the caller's requirements; OSV-Scanner only parses lockfiles).
 #
 # Implementation note: this uses the OSV-Scanner *binary* (pinned and
-# SHA-256 verified via configs/tools/binaries.lock) rather than google/osv-scanner-action's reusable
-# workflow, because that reusable workflow uploads SARIF to the GitHub
-# Security tab (which needs security-events: write and is a paid gate for
-# private repositories). ci-templates' contract is SARIF-as-artifact only
-# (spec section 7). The scanner itself and its version are identical.
+# SHA-256 verified via configs/tools/binaries.lock) rather than
+# google/osv-scanner-action's reusable workflow, because that reusable
+# workflow uploads SARIF to the GitHub Security tab (which needs
+# security-events: write and is a paid gate for private repositories).
+# ci-templates' contract is SARIF-as-artifact only. The scanner itself
+# is the same.
 
 on:
   workflow_call:
@@ -27,12 +30,18 @@ on:
         required: false
         default: 'v1' # ci-templates:release-ref
     outputs:
+      status:
+        description: Always "ran"
+        value: ${{ jobs.deps.outputs.status }}
       total:
         description: Total OSV findings
         value: ${{ jobs.deps.outputs.total }}
       new:
-        description: New findings versus the previous deep run (baseline diff)
+        description: New findings versus the previous deep run, or "n/a" without a usable baseline
         value: ${{ jobs.deps.outputs.new }}
+      errors:
+        description: Number of scan errors (scanner failure, missing or invalid SARIF)
+        value: ${{ jobs.deps.outputs.errors }}
 
 permissions:
   contents: read
@@ -42,13 +51,15 @@ jobs:
     name: deps
     runs-on: ubuntu-latest
     outputs:
-      total: ${{ steps.count.outputs.total }}
-      new: ${{ steps.count.outputs.new }}
+      status: ${{ steps.collect.outputs.status }}
+      total: ${{ steps.collect.outputs.total }}
+      new: ${{ steps.collect.outputs.new }}
+      errors: ${{ steps.collect.outputs.errors }}
     steps:
       - name: Checkout caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
 
       # Shared scripts and configs come from ci-templates at the ref that
@@ -75,60 +86,41 @@ jobs:
 
       - name: Run OSV-Scanner
         run: |
-          # Scans lockfiles across the repository. Exit code is non-zero
-          # when vulnerabilities are found; findings are data for the
-          # summary job, so this step never fails.
+          ct="$RUNNER_TEMP/ci-templates"
+          # Scans lockfiles across the repository without executing code.
+          # Exit codes (observed with 2.7.1): 0 = no vulnerabilities,
+          # 1 = vulnerabilities found, 128 = no lockfile/manifest found (no
+          # SARIF is written), anything else = error.
+          # The repository's osv-scanner.toml (ignore list) is honoured;
+          # protect it with CODEOWNERS (docs/ADOPTION.md).
+          rc=0
           osv-scanner scan source \
             --recursive \
             --format sarif \
             --output sarif-out/osv.sarif \
-            . || true
+            . || rc=$?
+          if [ "$rc" -eq 128 ]; then
+            echo "OSV-Scanner found no lockfiles or manifests to scan."
+            python3 "$ct/scripts/ci/results.py" empty-sarif osv-scanner sarif-out/osv.sarif
+            rc=0
+          fi
+          python3 "$ct/scripts/ci/results.py" check --job deps --tool osv-scanner --rc "$rc" --ok 0,1 --sarif sarif-out/osv.sarif
 
-      - name: Baseline comparison (deep only)
-        id: baseline
-        if: hashFiles('sarif-out/osv.sarif') != ''
+      - name: Fetch previous deep-run artifact
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          CURRENT: sarif-out/osv.sarif
-          PREFIX: security-sarif-deps-
-        run: |
-          ct="$RUNNER_TEMP/ci-templates"
-          bash "$ct/scripts/ci/fetch-baseline.sh" "$PREFIX" "$RUNNER_TEMP/baseline"
-          args=(--current "$CURRENT" --new-out sarif-new-findings.json)
-          prev="$(find "$RUNNER_TEMP/baseline/files" -type f -name "$(basename "$CURRENT")" -print -quit)"
-          if [ -n "$prev" ]; then
-            args+=(--baseline "$prev")
-          fi
-          python3 "$ct/actions/sarif-baseline/scripts/compare_sarif.py" "${args[@]}"
+        run: bash "$RUNNER_TEMP/ci-templates/scripts/ci/fetch-baseline.sh" security-sarif-deps- "$RUNNER_TEMP/baseline"
 
-      - name: Collect new-findings report
-        run: |
-          if [ -f sarif-new-findings.json ]; then
-            cp sarif-new-findings.json sarif-out/new-findings-deps.json
-          fi
-
-      - name: Count findings
-        id: count
+      - name: Collect results
+        id: collect
         env:
-          BASELINE_NEW: ${{ steps.baseline.outputs.new-count }}
+          MODE: ${{ inputs.mode }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          python3 - <<'PY'
-          import glob, json, os
-          total = 0
-          for path in glob.glob('sarif-out/*.sarif'):
-              try:
-                  with open(path, encoding='utf-8') as fh:
-                      data = json.load(fh)
-                  total += sum(len(run.get('results', [])) for run in data.get('runs', []))
-              except Exception:
-                  pass
-          baseline_new = os.environ.get('BASELINE_NEW', '')
-          new = int(baseline_new) if baseline_new.isdigit() else 0
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
-              fh.write(f"total={total}\nnew={new}\n")
-          print(f"deps: total={total} new={new}")
-          PY
+          python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" collect --job deps \
+            --expect osv.sarif \
+            --baseline-dir "$RUNNER_TEMP/baseline"
 
       - name: Upload SARIF artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -136,4 +128,4 @@ jobs:
           name: security-sarif-deps-${{ github.sha }}
           path: sarif-out
           retention-days: '30'
-          if-no-files-found: warn
+          if-no-files-found: error

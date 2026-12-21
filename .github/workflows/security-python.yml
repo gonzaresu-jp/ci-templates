@@ -1,6 +1,6 @@
 name: security-python
 
-# Reusable workflow: Python SAST profile (spec section 6.2).
+# Reusable workflow: Python SAST profile (called by security.yml).
 # - Public caller repository: SAST is skipped (CodeQL default setup covers it).
 # - Private caller repository: Semgrep CE (p/python) + ruff security rules
 #   (S). Both are static analysers: no build/install of the caller's
@@ -11,7 +11,10 @@ name: security-python
 #   of untrusted pull-request code inside the scanning job. Python
 #   dependencies are covered by OSV-Scanner (deps.yml, deep mode, reads
 #   lockfiles without executing code) and by Dependabot alerts.
-# Findings never fail this job; the summary job applies fail-on (spec 8).
+# Scanner exit codes are checked: an error, a crash or a missing/invalid
+# SARIF file is recorded as a scan error (scripts/ci/results.py check)
+# and reported by the summary job. Findings themselves never fail this
+# job; the summary job applies the fail-on policy.
 
 on:
   workflow_call:
@@ -21,13 +24,20 @@ on:
         type: string
         required: false
         default: fast
+      visibility:
+        description: >-
+          public | private, decided by the entry workflow's detect job.
+          Empty = fall back to the event payload (private only if it says so).
+        type: string
+        required: false
+        default: ''
       paths-ignore:
-        description: Comma-separated paths/globs to exclude from scanning
+        description: Comma-separated paths/globs to exclude (Semgrep, ruff)
         type: string
         required: false
         default: ''
       semgrep-config-extra:
-        description: Additional Semgrep config (registry pack, URL or local path)
+        description: One additional Semgrep config (registry pack, URL or local path)
         type: string
         required: false
         default: ''
@@ -39,12 +49,20 @@ on:
         required: false
         default: 'v1' # ci-templates:release-ref
     outputs:
+      status:
+        description: ran | skipped (skipped = public repository, SAST covered by CodeQL)
+        value: ${{ jobs.scan.outputs.status }}
       total:
         description: Total findings in this profile's SARIF files
         value: ${{ jobs.scan.outputs.total }}
       new:
-        description: New findings (fast PR = baseline-scoped total; deep = baseline diff; otherwise 0)
+        description: >-
+          New findings: fast PR = Semgrep's baseline-scoped results plus ruff results in changed files;
+          push = 0; deep = diff to the previous scheduled run, or "n/a" without a usable baseline
         value: ${{ jobs.scan.outputs.new }}
+      errors:
+        description: Number of scan errors (scanner failure, missing or invalid SARIF)
+        value: ${{ jobs.scan.outputs.errors }}
 
 permissions:
   contents: read
@@ -54,15 +72,18 @@ jobs:
     name: python
     runs-on: ubuntu-latest
     outputs:
-      total: ${{ steps.count.outputs.total }}
-      new: ${{ steps.count.outputs.new }}
+      status: ${{ steps.collect.outputs.status }}
+      total: ${{ steps.collect.outputs.total }}
+      new: ${{ steps.collect.outputs.new }}
+      errors: ${{ steps.collect.outputs.errors }}
     steps:
       - name: Gate on repository visibility
         id: gate
         env:
+          VISIBILITY: ${{ inputs.visibility }}
           IS_PRIVATE: ${{ github.event.repository.private }}
         run: |
-          if [ "$IS_PRIVATE" = "true" ]; then
+          if [ "$VISIBILITY" = "private" ] || { [ -z "$VISIBILITY" ] && [ "$IS_PRIVATE" = "true" ]; }; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -73,7 +94,7 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # full history for Semgrep --baseline-commit and the PR file list
           persist-credentials: false
 
       # Shared scripts and configs come from ci-templates at the ref that
@@ -93,6 +114,8 @@ jobs:
           git -C "$dir" checkout -q --detach FETCH_HEAD
           echo "ci-templates $(git -C "$dir" rev-parse HEAD) (ref: $TEMPLATES_REF)"
 
+      # Versions and hashes: ci-templates configs/requirements.txt and
+      # configs/locks/; the script verifies every package hash.
       - name: Install pinned tools (semgrep, ruff; hash-locked)
         if: steps.gate.outputs.run == 'true'
         run: bash "$RUNNER_TEMP/ci-templates/scripts/ci/install-tools.sh" semgrep ruff
@@ -112,90 +135,65 @@ jobs:
           if [ -n "$CONFIG_EXTRA" ]; then
             args+=(--config "$CONFIG_EXTRA")
           fi
-          if [ -n "$PATHS_IGNORE" ]; then
-            IFS=',' read -ra items <<< "$PATHS_IGNORE"
-            for item in "${items[@]}"; do
-              [ -n "$item" ] && args+=(--exclude "$item")
-            done
-          fi
+          mapfile -t ignores < <(python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" paths "$PATHS_IGNORE")
+          for item in "${ignores[@]}"; do
+            args+=(--exclude "$item")
+          done
+          # Fast mode on a pull request: only findings that are new
+          # relative to the PR base are reported.
           if [ "$MODE" = "fast" ] && [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
             args+=(--baseline-commit "$BASE_SHA")
           fi
-          semgrep scan "${args[@]}" . || true
+          # Without --error, Semgrep exits 0 with or without findings; any
+          # other exit code is an error (it may still write a SARIF file).
+          rc=0
+          semgrep scan "${args[@]}" . || rc=$?
+          python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" check --job python --tool semgrep --rc "$rc" --ok 0 --sarif sarif-out/semgrep-python.sarif
 
+      # --isolated: the caller's pyproject.toml / ruff.toml are ignored, so a
+      # pull request cannot switch the security rules off or exclude files
+      # through ruff configuration. Exclusions come from paths-ignore only.
+      # Inline `# noqa` comments are still honoured (visible in review).
       - name: Run ruff (security rules S)
         if: steps.gate.outputs.run == 'true'
         env:
           PATHS_IGNORE: ${{ inputs.paths-ignore }}
         run: |
           mkdir -p sarif-out
-          args=(--select S --output-format sarif --output-file sarif-out/ruff.sarif)
-          if [ -n "$PATHS_IGNORE" ]; then
-            IFS=',' read -ra items <<< "$PATHS_IGNORE"
-            for item in "${items[@]}"; do
-              [ -n "$item" ] && args+=(--exclude "$item")
-            done
-          fi
-          ruff check "${args[@]}" . || true
+          args=(--isolated --select S --exit-zero --output-format sarif --output-file sarif-out/ruff.sarif)
+          mapfile -t ignores < <(python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" paths "$PATHS_IGNORE")
+          for item in "${ignores[@]}"; do
+            args+=(--extend-exclude "$item")
+          done
+          # --exit-zero: findings exit 0; 2 = abnormal termination.
+          rc=0
+          ruff check "${args[@]}" . || rc=$?
+          python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" check --job python --tool ruff --rc "$rc" --ok 0 --sarif sarif-out/ruff.sarif
 
-      - name: Baseline comparison (deep only)
-        id: baseline
-        if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true' && hashFiles('sarif-out/semgrep-python.sarif') != ''
+      - name: Fetch previous deep-run artifact (deep only)
+        if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          CURRENT: sarif-out/semgrep-python.sarif
-          PREFIX: security-sarif-python-
-        run: |
-          ct="$RUNNER_TEMP/ci-templates"
-          bash "$ct/scripts/ci/fetch-baseline.sh" "$PREFIX" "$RUNNER_TEMP/baseline"
-          args=(--current "$CURRENT" --new-out sarif-new-findings.json)
-          prev="$(find "$RUNNER_TEMP/baseline/files" -type f -name "$(basename "$CURRENT")" -print -quit)"
-          if [ -n "$prev" ]; then
-            args+=(--baseline "$prev")
-          fi
-          python3 "$ct/actions/sarif-baseline/scripts/compare_sarif.py" "${args[@]}"
+        run: bash "$RUNNER_TEMP/ci-templates/scripts/ci/fetch-baseline.sh" security-sarif-python- "$RUNNER_TEMP/baseline"
 
-      - name: Collect new-findings report
-        if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true'
-        run: |
-          if [ -f sarif-new-findings.json ]; then
-            cp sarif-new-findings.json sarif-out/new-findings-python.json
-          fi
-
-      - name: Count findings
-        id: count
+      - name: Collect results
+        id: collect
         env:
+          RUN: ${{ steps.gate.outputs.run }}
           MODE: ${{ inputs.mode }}
           EVENT_NAME: ${{ github.event_name }}
-          BASELINE_NEW: ${{ steps.baseline.outputs.new-count }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 - <<'PY'
-          import glob, json, os
-          total = 0
-          for path in glob.glob('sarif-out/*.sarif'):
-              try:
-                  with open(path, encoding='utf-8') as fh:
-                      data = json.load(fh)
-                  total += sum(len(run.get('results', [])) for run in data.get('runs', []))
-              except Exception:
-                  pass
-          mode = os.environ.get('MODE', 'fast')
-          event = os.environ.get('EVENT_NAME', '')
-          baseline_new = os.environ.get('BASELINE_NEW', '')
-          if mode == 'deep':
-              new = int(baseline_new) if baseline_new.isdigit() else 0
-              retention = '30'
-          elif event == 'pull_request':
-              new = total
-              retention = '7'
-          else:
-              new = 0
-              retention = '7'
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
-              fh.write(f"total={total}\nnew={new}\nretention={retention}\n")
-          print(f"python: total={total} new={new}")
-          PY
+          if [ "$RUN" != "true" ]; then
+            python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" collect --job python --skipped "public repository: SAST is covered by CodeQL default setup"
+          else
+            python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" collect --job python \
+              --expect semgrep-python.sarif,ruff.sarif \
+              --range-scoped semgrep-python.sarif \
+              --baseline-dir "$RUNNER_TEMP/baseline"
+          fi
 
       - name: Upload SARIF artifact
         if: steps.gate.outputs.run == 'true'
@@ -203,5 +201,5 @@ jobs:
         with:
           name: security-sarif-python-${{ github.sha }}
           path: sarif-out
-          retention-days: ${{ steps.count.outputs.retention || '7' }}
-          if-no-files-found: warn
+          retention-days: ${{ steps.collect.outputs.retention }}
+          if-no-files-found: error

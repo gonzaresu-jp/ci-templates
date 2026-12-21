@@ -50,7 +50,7 @@ def check_locks(problems: list[str]) -> None:
             continue
         text = open(path, encoding="utf-8").read()
         locked = {m.group(1).lower(): m.group(2) for m in
-                  (PIN_RE.match(l) for l in text.splitlines()) if m}
+                  (PIN_RE.match(line) for line in text.splitlines()) if m}
         if locked.get(name) != version:
             problems.append(
                 f"configs/locks/{name}.txt pins {name}=={locked.get(name)} but "

@@ -29,6 +29,9 @@ jobs:
       - name: Tool pins (registry, hash locks, binaries.lock)
         run: python3 scripts/maint/check-tool-pins.py
 
+      - name: Unit tests (results.py, compare_sarif.py)
+        run: python3 scripts/ci/test_results.py
+
       - name: Internal ci-templates references (release pinning contract)
         run: python3 scripts/release/internal_refs.py check
 
