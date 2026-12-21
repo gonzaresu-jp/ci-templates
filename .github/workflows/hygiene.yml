@@ -121,16 +121,22 @@ jobs:
           actionlint -oneline > sarif-out/actionlint.txt 2>&1 || true
           cat sarif-out/actionlint.txt || true
 
-      - name: Run zizmor (caller workflows)
+      - name: Run zizmor (caller workflows and composite actions)
+        env:
+          ZIZMOR_CONFIG: ${{ runner.temp }}/ci-templates/configs/zizmor.yml
         run: |
           # Without a GH_TOKEN, zizmor skips its online audits; no secrets
           # are required anywhere in ci-templates.
+          # Scope: every workflow and every composite action (action.yml,
+          # e.g. under .github/actions/) in the caller repository; files
+          # ignored by .gitignore are skipped.
+          # zizmor has no --output option: SARIF goes to stdout.
           zizmor \
             --persona=regular \
-            --config "$RUNNER_TEMP/ci-templates/configs/zizmor.yml" \
+            --config "$ZIZMOR_CONFIG" \
+            --collect=workflows,actions \
             --format sarif \
-            --output sarif-out/zizmor.sarif \
-            .github/workflows || true
+            . > sarif-out/zizmor.sarif || true
 
       - name: Count findings
         id: count

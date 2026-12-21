@@ -35,12 +35,16 @@ jobs:
       - name: actionlint
         run: actionlint
 
-      - name: zizmor (own workflows, shared config)
+      # Workflows, composite actions (actions/*/action.yml) and the
+      # Dependabot config are all audited; composite actions used to be
+      # outside the audit scope.
+      - name: zizmor (own workflows, composite actions, Dependabot config)
         run: |
           zizmor \
             --persona=regular \
             --config configs/zizmor.yml \
-            .github/workflows
+            --collect=workflows,actions,dependabot \
+            .
 
   smoke:
     name: smoke (dogfooding security.yml)

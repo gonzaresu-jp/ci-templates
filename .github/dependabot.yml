@@ -20,7 +20,15 @@ updates:
       - "/actions/upload-sarif-artifact"
     schedule:
       interval: "weekly"
+    # Let a new upstream release age a week before it is proposed, so a
+    # compromised release is more likely to be caught upstream first.
+    cooldown:
+      default-days: 7
   - package-ecosystem: "pip"
     directory: "/configs"
     schedule:
       interval: "weekly"
+    # Let a new upstream release age a week before it is proposed, so a
+    # compromised release is more likely to be caught upstream first.
+    cooldown:
+      default-days: 7
