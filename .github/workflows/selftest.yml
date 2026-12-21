@@ -1,9 +1,14 @@
 name: selftest
 
-# ci-templates' own CI (spec section 9): lint this repository's workflows
-# and dogfood the entry workflow against this repository itself.
-# This repository is public, so SAST inside the profiles is skipped and
-# CodeQL default setup (enabled in repository settings) covers it.
+# ci-templates' own CI: lint this repository's workflows, composite
+# actions and scripts, check the pin/reference contracts, and dogfood the
+# entry workflow against this repository itself.
+# What this does and does NOT verify: docs/MAINTAINING.md ("What selftest
+# covers"). In short: the smoke job runs this commit's workflows AND this
+# commit's scripts/configs (security.yml uses the commit under test when
+# it runs on ci-templates), but because this repository is public the
+# language profiles skip SAST, so Semgrep/ruff/DevSkim paths are not
+# exercised here. CodeQL default setup covers this repository.
 
 on:
   push:

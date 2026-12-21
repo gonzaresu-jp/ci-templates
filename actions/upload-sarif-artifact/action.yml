@@ -3,7 +3,9 @@ description: >-
   Upload SARIF files (and optional log files) as a workflow artifact.
   ci-templates never uploads SARIF to the GitHub Security tab: public
   repositories are covered by CodeQL default setup, and the Security tab
-  is a paid gate for private repositories (spec section 7).
+  is a paid gate for private repositories.
+  Kept for v1.0.x workflows and direct users; ci-templates' own workflows
+  since the first release after v1.0.2 call the SHA-pinned actions/upload-artifact directly.
 
 inputs:
   name:
@@ -13,7 +15,7 @@ inputs:
     description: Path (file or directory) to upload.
     required: true
   retention-days:
-    description: Artifact retention in days (fast = 7, deep = 30 per spec section 7).
+    description: Artifact retention in days (ci-templates uses fast = 7, deep = 30).
     required: false
     default: '7'
 
@@ -26,6 +28,7 @@ runs:
         name: ${{ inputs.name }}
         path: ${{ inputs.path }}
         retention-days: ${{ inputs.retention-days }}
-        # A scan that produced no SARIF (e.g. SAST skipped on a public
-        # repository) must not fail the job.
+        # Do not fail the upload itself when the directory is empty; v1.0.x
+        # workflows rely on this. (Missing SARIF files are detected and
+        # reported by ci-templates' result checks, not here.)
         if-no-files-found: warn

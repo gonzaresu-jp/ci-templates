@@ -5,9 +5,9 @@ Background (see docs/MAINTAINING.md, "Internal references"):
 callers run `security.yml` at a tag (`@v1`, `@v1.2.3`) or a commit SHA.
 The local reusable workflows it calls (`./.github/workflows/...`) come
 from the same commit automatically, but everything else that ci-templates
-fetches from itself at run time does not. Since v1.1.0 there is exactly
-one such reference: the `templates-ref` that decides which commit the
-jobs fetch `scripts/` and `configs/` from. It is written on lines marked
+fetches from itself at run time does not. Since the first release after
+v1.0.2 there is exactly one such reference: the `templates-ref` that
+decides which commit the jobs fetch `scripts/` and `configs/` from. It is written on lines marked
 with the comment `# ci-templates:release-ref`.
 
   development form (main):  'v1'

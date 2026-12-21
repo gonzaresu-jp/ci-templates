@@ -4,7 +4,7 @@ description: >-
   (configs/locks/semgrep.txt; every package hash-verified, wheels only)
   and put it on PATH for later steps.
   Kept for v1.0.x workflows and direct users; ci-templates' own workflows
-  since v1.1.0 install tools with scripts/ci/install-tools.sh instead.
+  since the first release after v1.0.2 install tools with scripts/ci/install-tools.sh instead.
 
 inputs:
   semgrep-version:
