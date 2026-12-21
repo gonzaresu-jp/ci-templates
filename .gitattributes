@@ -1,0 +1,4 @@
+# Workflows, scripts and configs run on Linux runners: keep LF everywhere,
+# including checkouts on Windows (core.autocrlf would otherwise turn shell
+# scripts into CRLF files that bash cannot run).
+* text=auto eol=lf

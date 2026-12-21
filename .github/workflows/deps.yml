@@ -19,6 +19,13 @@ on:
         type: string
         required: false
         default: deep
+      templates-ref:
+        description: >-
+          Internal. ci-templates commit/tag to fetch shared scripts and
+          configs from; set by security.yml.
+        type: string
+        required: false
+        default: 'v1' # ci-templates:release-ref
     outputs:
       total:
         description: Total OSV findings
@@ -44,6 +51,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Shared scripts and configs come from ci-templates at the ref that
+      # security.yml resolved (release SHA for releases, the commit under
+      # test for ci-templates' own selftest). They are fetched outside the
+      # workspace so that no scanner sees them as part of the caller repo.
+      - name: Fetch ci-templates scripts and configs
+        env:
+          TEMPLATES_REF: ${{ inputs.templates-ref }}
+        run: |
+          case "$TEMPLATES_REF" in
+            ''|-*|*[!A-Za-z0-9._/-]*) echo "::error::invalid templates-ref '$TEMPLATES_REF'"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/ci-templates"
+          git init -q "$dir"
+          git -C "$dir" fetch -q --depth 1 https://github.com/gonzaresu-jp/ci-templates.git "$TEMPLATES_REF"
+          git -C "$dir" checkout -q --detach FETCH_HEAD
+          echo "ci-templates $(git -C "$dir" rev-parse HEAD) (ref: $TEMPLATES_REF)"
+
       - name: Install OSV-Scanner (pinned binary)
         run: |
           mkdir -p "$RUNNER_TEMP/bin" sarif-out
@@ -67,13 +91,23 @@ jobs:
             --output sarif-out/osv.sarif \
             . || true
 
-      - name: Baseline comparison
+      - name: Baseline comparison (deep only)
         id: baseline
         if: hashFiles('sarif-out/osv.sarif') != ''
-        uses: gonzaresu-jp/ci-templates/actions/sarif-baseline@v1
-        with:
-          current-sarif: sarif-out/osv.sarif
-          artifact-name-prefix: security-sarif-deps-
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CURRENT: sarif-out/osv.sarif
+          PREFIX: security-sarif-deps-
+        run: |
+          ct="$RUNNER_TEMP/ci-templates"
+          bash "$ct/scripts/ci/fetch-baseline.sh" "$PREFIX" "$RUNNER_TEMP/baseline"
+          args=(--current "$CURRENT" --new-out sarif-new-findings.json)
+          prev="$(find "$RUNNER_TEMP/baseline/files" -type f -name "$(basename "$CURRENT")" -print -quit)"
+          if [ -n "$prev" ]; then
+            args+=(--baseline "$prev")
+          fi
+          python3 "$ct/actions/sarif-baseline/scripts/compare_sarif.py" "${args[@]}"
 
       - name: Collect new-findings report
         run: |
@@ -104,8 +138,9 @@ jobs:
           PY
 
       - name: Upload SARIF artifact
-        uses: gonzaresu-jp/ci-templates/actions/upload-sarif-artifact@v1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-sarif-deps-${{ github.sha }}
           path: sarif-out
           retention-days: '30'
+          if-no-files-found: warn

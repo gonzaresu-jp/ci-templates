@@ -58,12 +58,36 @@ jobs:
       visibility: ${{ steps.detect.outputs.visibility }}
       mode: ${{ steps.detect.outputs.mode }}
       event: ${{ steps.detect.outputs.event }}
+      templates-ref: ${{ steps.ref.outputs.templates-ref }}
     steps:
       - name: Checkout caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
+
+      # Which commit of ci-templates the jobs below fetch their shared
+      # scripts and configs from. This is the ONLY internal reference to
+      # ci-templates that the release process rewrites:
+      #   - on main (development form) it reads 'v1';
+      #   - on a release commit it holds the full commit SHA of the
+      #     released tree (scripts/release/internal_refs.py pin), so a
+      #     caller pinned to vX.Y.Z or to a commit SHA never picks up code
+      #     from a later v1 tag move.
+      # When ci-templates runs on itself (selftest), the commit under test
+      # is used, so pull requests exercise their own scripts and configs.
+      - name: Resolve ci-templates ref for shared scripts and configs
+        id: ref
+        env:
+          RELEASE_REF: 'v1' # ci-templates:release-ref
+        run: |
+          if [ "$GITHUB_REPOSITORY" = "gonzaresu-jp/ci-templates" ]; then
+            ref="$GITHUB_SHA"
+          else
+            ref="$RELEASE_REF"
+          fi
+          echo "templates-ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "ci-templates shared scripts/configs ref: $ref"
 
       - name: Detect profiles, visibility and mode
         id: detect
@@ -117,9 +141,10 @@ jobs:
   hygiene:
     name: hygiene
     needs: detect
-    uses: ./.github/workflows/hygiene.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/hygiene.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -127,11 +152,12 @@ jobs:
     name: js-ts
     needs: detect
     if: contains(fromJSON(needs.detect.outputs.profiles), 'js-ts')
-    uses: ./.github/workflows/security-js-ts.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security-js-ts.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
       paths-ignore: ${{ inputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -139,11 +165,12 @@ jobs:
     name: csharp
     needs: detect
     if: contains(fromJSON(needs.detect.outputs.profiles), 'csharp')
-    uses: ./.github/workflows/security-csharp.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security-csharp.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
       paths-ignore: ${{ inputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -151,11 +178,12 @@ jobs:
     name: java
     needs: detect
     if: contains(fromJSON(needs.detect.outputs.profiles), 'java')
-    uses: ./.github/workflows/security-java.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security-java.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
       paths-ignore: ${{ inputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -163,11 +191,12 @@ jobs:
     name: python
     needs: detect
     if: contains(fromJSON(needs.detect.outputs.profiles), 'python')
-    uses: ./.github/workflows/security-python.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security-python.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
       paths-ignore: ${{ inputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 
@@ -175,9 +204,10 @@ jobs:
     name: deps
     needs: detect
     if: needs.detect.outputs.mode == 'deep'
-    uses: ./.github/workflows/deps.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/deps.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       mode: ${{ needs.detect.outputs.mode }}
+      templates-ref: ${{ needs.detect.outputs.templates-ref }}
     permissions:
       contents: read
 

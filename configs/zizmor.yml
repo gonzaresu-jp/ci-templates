@@ -1,21 +1,30 @@
 # zizmor configuration for ci-templates.
 #
 # Used in two places:
-#   - hygiene.yml audits *caller* repositories' workflows with this config
-#   - selftest.yml audits ci-templates' own workflows with this config
+#   - hygiene.yml audits *caller* repositories' workflows and composite
+#     actions with this config
+#   - selftest.yml audits ci-templates' own workflows, composite actions
+#     and Dependabot config with this config
 #
-# Policy (spec section 9): every third-party action must be pinned by full
-# commit SHA, EXCEPT references to ci-templates itself, which are pinned
-# by the release tag (@v1) on purpose — the tag is the versioning contract
-# for callers, and the same exception applies to ci-templates' internal
-# references to its own composite actions.
+# Policy: every action and reusable workflow must be pinned by full
+# commit SHA. There is exactly ONE exception, and it exists for callers:
+#
+#   gonzaresu-jp/ci-templates/.github/workflows/security.yml may be
+#   referenced by tag (e.g. @v1 or @v1.2.3).
+#   Reason: the documented caller stub references the major tag; the
+#   release process (docs/MAINTAINING.md) pins everything ci-templates
+#   fetches from itself to the release commit, so a tag reference does
+#   not pull in unpinned internal code. Callers that want an immutable
+#   reference pin the commit SHA instead (README "Pinning"); that is
+#   hash-pin and passes without this exception.
+#
+# ci-templates' own workflows do NOT use this exception: they reference
+# their sibling workflows by local path (./.github/workflows/...) and no
+# longer `uses:` ci-templates' composite actions at all (enforced by
+# scripts/release/internal_refs.py in selftest).
 rules:
   unpinned-uses:
     config:
       policies:
-        # Default: require full commit-hash pinning for everything.
         "*": hash-pin
-        # Exception: ci-templates' own actions/workflows may use the
-        # release tag (ref-pin), e.g. gonzaresu-jp/ci-templates/actions/*@v1.
-        "gonzaresu-jp/ci-templates": ref-pin
-        "gonzaresu-jp/ci-templates/*": ref-pin
+        "gonzaresu-jp/ci-templates/.github/workflows/security.yml": ref-pin

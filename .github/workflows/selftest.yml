@@ -32,6 +32,9 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Internal ci-templates references (release pinning contract)
+        run: python3 scripts/release/internal_refs.py check
+
       - name: actionlint
         run: actionlint
 
@@ -44,7 +47,7 @@ jobs:
 
   smoke:
     name: smoke (dogfooding security.yml)
-    uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] -- classic local syntax is used intentionally (see configs/zizmor.yml policy notes)
+    uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] -- classic ./ syntax kept on purpose; like $/ it resolves to the same commit as this workflow
     with:
       profile: auto
       fail-on: none

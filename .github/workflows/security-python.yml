@@ -31,6 +31,13 @@ on:
         type: string
         required: false
         default: ''
+      templates-ref:
+        description: >-
+          Internal. ci-templates commit/tag to fetch shared scripts and
+          configs from; set by security.yml.
+        type: string
+        required: false
+        default: 'v1' # ci-templates:release-ref
     outputs:
       total:
         description: Total findings in this profile's SARIF files
@@ -69,11 +76,30 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # ci-templates' own composite actions are referenced by full repository
-      # path at the release tag (v1); local paths do not resolve across repos.
-      - name: Setup Semgrep
+      # Shared scripts and configs come from ci-templates at the ref that
+      # security.yml resolved (release SHA for releases, the commit under
+      # test for ci-templates' own selftest). They are fetched outside the
+      # workspace so that no scanner sees them as part of the caller repo.
+      - name: Fetch ci-templates scripts and configs
+        env:
+          TEMPLATES_REF: ${{ inputs.templates-ref }}
+        run: |
+          case "$TEMPLATES_REF" in
+            ''|-*|*[!A-Za-z0-9._/-]*) echo "::error::invalid templates-ref '$TEMPLATES_REF'"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/ci-templates"
+          git init -q "$dir"
+          git -C "$dir" fetch -q --depth 1 https://github.com/gonzaresu-jp/ci-templates.git "$TEMPLATES_REF"
+          git -C "$dir" checkout -q --detach FETCH_HEAD
+          echo "ci-templates $(git -C "$dir" rev-parse HEAD) (ref: $TEMPLATES_REF)"
+
+      - name: Install Semgrep (pinned)
         if: steps.gate.outputs.run == 'true'
-        uses: gonzaresu-jp/ci-templates/actions/setup-semgrep@v1
+        run: |
+          python3 -m pip install --user "semgrep==1.189.0"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          semgrep --version
 
       - name: Install ruff (pinned)
         if: steps.gate.outputs.run == 'true'
@@ -125,10 +151,20 @@ jobs:
       - name: Baseline comparison (deep only)
         id: baseline
         if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true' && hashFiles('sarif-out/semgrep-python.sarif') != ''
-        uses: gonzaresu-jp/ci-templates/actions/sarif-baseline@v1
-        with:
-          current-sarif: sarif-out/semgrep-python.sarif
-          artifact-name-prefix: security-sarif-python-
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CURRENT: sarif-out/semgrep-python.sarif
+          PREFIX: security-sarif-python-
+        run: |
+          ct="$RUNNER_TEMP/ci-templates"
+          bash "$ct/scripts/ci/fetch-baseline.sh" "$PREFIX" "$RUNNER_TEMP/baseline"
+          args=(--current "$CURRENT" --new-out sarif-new-findings.json)
+          prev="$(find "$RUNNER_TEMP/baseline/files" -type f -name "$(basename "$CURRENT")" -print -quit)"
+          if [ -n "$prev" ]; then
+            args+=(--baseline "$prev")
+          fi
+          python3 "$ct/actions/sarif-baseline/scripts/compare_sarif.py" "${args[@]}"
 
       - name: Collect new-findings report
         if: inputs.mode == 'deep' && steps.gate.outputs.run == 'true'
@@ -173,8 +209,9 @@ jobs:
 
       - name: Upload SARIF artifact
         if: steps.gate.outputs.run == 'true'
-        uses: gonzaresu-jp/ci-templates/actions/upload-sarif-artifact@v1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-sarif-python-${{ github.sha }}
           path: sarif-out
           retention-days: ${{ steps.count.outputs.retention || '7' }}
+          if-no-files-found: warn
