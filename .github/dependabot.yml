@@ -3,10 +3,13 @@
 #   including the ones inside this repository's composite actions
 #   (actions/*/action.yml), which the root directory alone does not cover.
 # - pip: bumps the top-level Python tool pins in configs/requirements.txt.
-#   The hash locks in configs/locks/ are NOT updated by Dependabot: before
-#   merging such a PR, regenerate them with
-#   scripts/maint/lock-python-tools.sh on the PR branch (selftest fails
-#   until the locks match the registry).
+#   The hash locks in configs/locks/ are excluded from the scan
+#   (exclude-paths below): they pin transitive dependencies of the tools,
+#   and bumping one in isolation breaks the tool's own version
+#   constraints (seen 2026-12-21: five PRs against configs/locks/
+#   semgrep.txt, all uninstallable). Transitive updates arrive by
+#   regenerating the locks with scripts/maint/lock-python-tools.sh on
+#   the PR branch (selftest fails until the locks match the registry).
 # - Not covered at all: the release binaries in configs/tools/binaries.lock
 #   (gitleaks, actionlint, osv-scanner); see docs/MAINTAINING.md.
 # All Dependabot PRs require human review before merging.
@@ -26,6 +29,9 @@ updates:
       default-days: 7
   - package-ecosystem: "pip"
     directory: "/configs"
+    exclude-paths:
+      - "locks/**"
+      - "configs/locks/**"
     schedule:
       interval: "weekly"
     # Let a new upstream release age a week before it is proposed, so a

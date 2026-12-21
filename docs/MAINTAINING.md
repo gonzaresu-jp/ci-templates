@@ -117,7 +117,10 @@ All installs go through `scripts/ci/install-tools.sh` (or the
 
 ### Dependabot pip PR
 
-Dependabot only edits `configs/requirements.txt`. On the PR branch:
+Dependabot only edits `configs/requirements.txt`; the hash locks are
+excluded from its scan (`exclude-paths` in `.github/dependabot.yml`),
+because bumping a transitive pin in isolation breaks the tool's own
+version constraints. On the PR branch:
 
 ```bash
 scripts/maint/lock-python-tools.sh   # needs uv
@@ -152,6 +155,8 @@ Covered on every PR and push to `main`:
 - zizmor over workflows, composite actions and the Dependabot config;
 - tool pin consistency, internal reference contract, unit tests of the
   result logic;
+- installation of every pinned Python tool from its hash lock
+  (semgrep, zizmor, ruff), so an unresolvable lock fails here;
 - smoke: `security.yml` of the commit under test runs against this
   repository, using this commit's scripts and configs. It exercises
   detect, hygiene (gitleaks, actionlint, zizmor), the summary and the
@@ -159,8 +164,9 @@ Covered on every PR and push to `main`:
 
 **Not** covered:
 
-- Semgrep, ruff, DevSkim: this repository is public, so the profile jobs
-  skip SAST. Test changes to those paths in a private test repository
+- Semgrep, ruff, DevSkim *scanning*: this repository is public, so the
+  profile jobs skip SAST (installing semgrep/ruff from their locks is
+  covered, above). Test changes to those paths in a private test repository
   before releasing. An unpinned branch commit still resolves
   `templates-ref` to `v1` for other repositories, so first create a
   temporary pinned commit (`scripts/release/internal_refs.py pin

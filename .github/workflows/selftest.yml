@@ -28,8 +28,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install pinned tools (actionlint, zizmor)
-        run: bash scripts/ci/install-tools.sh actionlint zizmor
+      - name: Install pinned tools (actionlint, zizmor, semgrep, ruff)
+        # semgrep/ruff are installed here even though the public smoke job
+        # skips SAST: a hash lock that pip cannot resolve (e.g. a
+        # transitive pin outside the tool's own constraints) must fail
+        # selftest instead of reaching callers.
+        run: bash scripts/ci/install-tools.sh actionlint zizmor semgrep ruff
 
       - name: Tool pins (registry, hash locks, binaries.lock)
         run: python3 scripts/maint/check-tool-pins.py
