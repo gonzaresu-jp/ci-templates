@@ -3,9 +3,9 @@
 # Copy this file to `.github/dependabot.yml` in your repository and keep
 # only the ecosystems you actually use. ci-templates does not install this
 # for you: Dependabot is a GitHub-side feature, and the template only
-# distributes the configuration (spec section 6.1).
+# distributes the configuration.
 #
-# Recommended operation (spec section 10 / docs/ADOPTION.md):
+# Recommended operation (see docs/ADOPTION.md):
 #   - Enable "Dependabot alerts" in repository settings (free, also for
 #     private repositories).
 #   - Leave "Dependabot security updates" (automatic fix PRs) to your own
@@ -13,7 +13,10 @@
 
 version: 2
 updates:
-  # GitHub Actions used by the caller stub and any project workflows.
+  # GitHub Actions used by the caller stub and any project workflows. If
+  # the stub pins ci-templates by commit SHA with a version comment
+  # (README "Pinning"), this entry is what is expected to propose new
+  # ci-templates releases; review such PRs like any other dependency bump.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

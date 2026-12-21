@@ -9,11 +9,11 @@ name: security
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main] # your default branch
   schedule:
-    # Weekly deep run: Monday 03:36 JST (Sunday 18:36 UTC).
-    # Stagger this per project so weekly runs do not collide.
-    - cron: '36 18 * * 0'
+    # Weekly deep run. Choose your own minute/hour per repository; avoid
+    # minute 0 and copying the same schedule everywhere.
+    - cron: '28 20 * * 6'
 permissions:
   contents: read
 jobs:

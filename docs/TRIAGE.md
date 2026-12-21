@@ -2,54 +2,123 @@
 
 ## Where results live
 
-- **Job summary** of the `summary` job in the `security` workflow run:
-  per-job totals, new vs existing counts, and a per-SARIF-file severity
-  table. This is the primary reading surface.
-- **Artifacts** named `security-sarif-<profile>-<commit SHA>` on the same
-  run: the raw SARIF files (plus `actionlint.txt` for hygiene). Retention: fast runs 7 days, deep runs
-  30 days.
+- **Job summary** of the `summary` job in the `security` workflow run.
+  This is the primary reading surface. Sections:
+  - *Findings per job*: status (`ran`, `skipped`, `not run`, or a failure),
+    total findings, **new** findings and scan errors per job.
+  - *Findings per SARIF file*: counts by SARIF level for every tool.
+    The job totals and this table add up to the same numbers (every tool,
+    including actionlint, writes SARIF).
+  - *New findings*: the findings that count for `fail-on` (rule, file,
+    line; up to 50 rows).
+  - *Notes*: input problems (e.g. an unknown profile name), deep-run
+    baseline problems.
+  - *Scan errors*: scanners that failed (see below).
+- **Artifacts** named `security-sarif-<job>-<commit SHA>` on the same run,
+  each containing:
+  - the raw SARIF files (`semgrep-<profile>.sarif`, `ruff.sarif`,
+    `devskim.sarif`, `gitleaks.sarif`, `actionlint.sarif`, `zizmor.sarif`,
+    `osv.sarif`);
+  - `new-findings-<job>.json`: the job's new findings and how they were
+    decided;
+  - `scan-errors-<job>.txt` when a scanner failed.
+
+  Retention: fast runs 7 days, deep runs 30 days. gitleaks results are
+  redacted: the SARIF says *which rule matched where*, never the secret.
 - There is deliberately **no** upload to the GitHub Security tab:
   public repositories get CodeQL alerts there from default setup, and
   the Security tab is a paid gate for private repositories.
 
-## New vs existing
+## Modes
 
-| Mode | How "new" is decided |
+| Event of the caller | Mode |
 |---|---|
-| fast, pull request | Semgrep runs with `--baseline-commit <PR base>`, so its SARIF contains only new findings. gitleaks scans only the PR commit range. Everything reported is "new". |
-| fast, push | Full scan, but findings are treated as **existing** (pushes to main must not be blocked by pre-existing findings). |
-| deep (weekly schedule) | Current SARIF is fingerprinted (rule ID + file + snippet hash) and compared with the previous deep run's SARIF artifact (`actions/sarif-baseline`). Findings absent from the baseline are "new". |
-| deep, no baseline | If no previous artifact exists (first run, expired, or missing `actions: read` permission), **all** findings are treated as existing and the summary says so (spec 7.1-3). |
+| `pull_request` | fast, gated by `fail-on` |
+| `push` (and anything else that is not `schedule`) | fast, never gated |
+| `schedule` | deep, never fails on findings |
+
+A deep run cannot be started by hand in v1 (`workflow_dispatch` runs are
+fast mode).
+
+## What is scanned and what counts as "new"
+
+| Tool (job) | fast, pull request | fast, push | deep (weekly) |
+|---|---|---|---|
+| Semgrep (profiles) | Changes vs the PR base only (`--baseline-commit`) → all **new** | Whole repository → none new | Whole repository → diff vs previous deep run |
+| ruff, DevSkim (profiles) | Whole repository → **new only if in a file changed by the PR** | Whole repository → none new | Whole repository → diff vs previous deep run |
+| gitleaks (hygiene) | PR commit range → all **new** | Pushed range (last 50 commits if the range is unavailable) → none new | Full history → diff vs previous deep run |
+| actionlint, zizmor (hygiene) | All workflows / composite actions → **new only if in a file changed by the PR** | All → none new | All → diff vs previous deep run |
+| OSV-Scanner (deps) | not run | not run | All lockfiles → diff vs previous deep run |
+
+Notes:
+
+- "Changed by the PR" = `git diff base...head` of the pull request. A
+  pre-existing finding in a file the PR touches therefore counts as new;
+  fix it or suppress it (see below) when you touch that file.
+- Deep-run diff: each SARIF file is compared with the file of the same
+  name in the artifact of the previous *successful scheduled* run, using
+  a fingerprint of rule ID + file + snippet hash (line numbers are not
+  used, so moving code does not create new findings).
+- **No usable baseline → `n/a`, not 0.** The summary's *Notes* say why:
+  - `missing`: first deep run, artifact expired (30 days), or a tool was
+    newly added — expected;
+  - `error`: the lookup failed. With v1's permissions (`contents: read`)
+    reading another run's artifacts typically fails in private
+    repositories, because that needs `actions: read`, which v1 cannot
+    request without breaking existing caller stubs. Deep results are still
+    complete; only the new/existing split is unavailable.
+  - `partial`: some files had a previous version, some did not.
 
 ## fail-on
 
 - Applies **only** to new findings, **only** in fast mode, **only** on
-  pull requests. Deep runs never fail.
+  pull requests. Deep runs never fail on findings; push runs neither.
 - Severity labels are the tools' own. In SARIF terms: `error` ≈
   high/critical, `warning` ≈ medium, `note` ≈ low/info.
-  `fail-on: high` therefore fails when a new finding has SARIF level
-  `error`; `fail-on: medium` also fails on `warning`.
+  `fail-on: high` fails when a new finding has SARIF level `error`;
+  `fail-on: medium` also fails on `warning`. `fail-on: critical` is the
+  same as `high` (SARIF has no separate critical level).
+- Tool levels worth knowing: gitleaks findings are reported at
+  `warning` (so only `fail-on: medium` gates them); actionlint findings
+  are reported at `warning`.
 - Default is `none` (report only). Raise per project after the
   false-positive cleanup period.
 
+## Scan errors
+
+A *scan error* means a scanner did not complete: it exited with an error
+code, its SARIF file is missing or not valid SARIF, its job failed, or
+the run's artifacts could not be downloaded. Its findings are unknown, so
+the run is **not** clean. With `scan-error: fail` (default) the summary
+job fails in every mode; with `warn` the error is only reported.
+
+Typical causes and what to do:
+
+| Symptom in *Scan errors* | Likely cause |
+|---|---|
+| `semgrep: exited with code 2/7` | Registry unreachable, or `semgrep-config-extra` points to a missing/invalid config |
+| `gitleaks: pull request range … is not available` | Checkout problem; re-run the job |
+| `…: produced no X.sarif` / `not valid SARIF` | The tool crashed; check that job's log |
+| `job X finished with result 'failure'` | An install step failed (e.g. a checksum mismatch — treat as a supply-chain alarm, do not bypass) |
+
+In v1.0.x, all of these were silently treated as "0 findings".
+
 ## False positives
 
-Do NOT scatter suppression comments through the code. Suppression is
-centralised, with reasons, so it can be audited later (spec section 8):
+Suppress centrally and with a reason, so it can be audited later. Every
+suppression file below lives in **your** repository and can be changed by
+any pull request — protect them with `CODEOWNERS` (docs/ADOPTION.md) and
+review changes to them like code.
 
-1. **gitleaks**: add the entry to the allowlist in
-   `configs/gitleaks.toml` (in ci-templates) **only** if it is generic.
-   Project-specific cases belong in the project's own gitleaks config /
-   `.gitleaksignore`. Every entry needs a comment stating what the string
-   is and why it is not a secret.
-2. **Semgrep**: prefer the project's `paths-ignore` input for whole
-   directories. For a single false-positive line, the project may use a
-   `nosemgrep` comment with a reason — this is the one exception to the
-   "no code comments" rule, because Semgrep has no central allowlist.
-3. **zizmor / actionlint**: fix the workflow if the finding is real;
-   otherwise record the exception in `configs/zizmor.yml` with a comment.
-4. **OSV-Scanner**: a vulnerable dependency is fixed by
-   updating it (Dependabot alerts track this), not by allowlisting.
+| Tool | Allowed suppression | Not effective |
+|---|---|---|
+| gitleaks | `.gitleaksignore` (finding fingerprints) with a comment line explaining each entry; a generic, project-independent false positive may go into `configs/gitleaks.toml` here (see its header) | your own `.gitleaks.toml` (ci-templates always passes its shared config) |
+| Semgrep | `paths-ignore` for whole directories; `nosemgrep: <rule-id>` with a reason for a single line (Semgrep has no central allowlist); `.semgrepignore` | — |
+| ruff | `paths-ignore`; `# noqa: S<nnn>` with a reason on the line | `pyproject.toml` / `ruff.toml` settings (ruff runs with `--isolated`) |
+| DevSkim | `paths-ignore`; DevSkim's own inline suppression comment | — |
+| zizmor | fix the workflow; otherwise an inline `# zizmor: ignore[<rule>] -- <reason>` on the reported line | `configs/zizmor.yml` here (shared by all callers; no project-specific entries) |
+| actionlint | fix the workflow; otherwise actionlint's own config file `.github/actionlint.yaml` in your repository | `configs/zizmor.yml` (actionlint does not read it) |
+| OSV-Scanner | update the dependency (Dependabot alerts track this); an `osv-scanner.toml` ignore entry with a reason and expiry only if unavoidable | — |
 
 When reporting CI results to the project owner, group findings by count
 and common pattern rather than reporting each finding as a separate
@@ -59,10 +128,12 @@ incident.
 
 - *No SAST results on a public repo*: expected — check CodeQL default
   setup in the repository settings instead (see ADOPTION.md §1).
-- *Deep run shows 0 new findings right after adoption*: expected when no
-  baseline artifact existed; the note in the summary confirms it.
-- *A whole job was skipped*: check the `detect` job output — the profile
-  was not detected (manifest missing) or was excluded by the `profile`
-  input.
+- *Deep run shows `n/a` new findings*: no usable baseline; the *Notes*
+  section says why (see above).
+- *A language profile was not run*: check the `detect` job log — no
+  matching manifest was found anywhere in the repository, or the
+  `profile` input excluded it (unknown names are listed in *Notes*).
+- *Visibility looks wrong*: the summary shows where it came from (event
+  payload, REST API, or "assumed private").
 - *Everything is red after a ci-templates release*: use the rollback
   procedure in README.md.
