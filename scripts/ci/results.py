@@ -125,6 +125,20 @@ def level_of(result: dict) -> str:
     return level if level in LEVEL_RANK else "warning"
 
 
+def effective_level(sarif_name: str, result: dict) -> str:
+    """Level used for counting and for the fail-on policy.
+
+    gitleaks reports every finding at SARIF ``warning`` (= medium), so a
+    newly committed secret would not trip ``fail-on: high``. A leaked
+    secret is not a medium finding: ci-templates promotes gitleaks
+    results to ``error`` (= high) when it aggregates them. The SARIF
+    artifact itself is left as gitleaks wrote it.
+    """
+    if sarif_name == "gitleaks.sarif":
+        return "error"
+    return level_of(result)
+
+
 # ---------------------------------------------------------------- paths
 DEVSKIM_DEFAULT_GLOBS = ["**/.git/**", "**/bin/**"]
 
@@ -292,7 +306,8 @@ def cmd_collect(a: argparse.Namespace) -> int:
         for name, results in files.items():
             for r in results:
                 if name in range_scoped or changed is None or uri_in_changed(location(r)[0], changed):
-                    new.append(dict(summarize(r), file=name, uri=normalize_uri(location(r)[0])))
+                    new.append(dict(summarize(r), level=effective_level(name, r),
+                                    file=name, uri=normalize_uri(location(r)[0])))
         report["new_count"] = len(new)
     elif mode == "deep":
         status = read_first(os.path.join(a.baseline_dir, "status")) if a.baseline_dir else "error"
@@ -313,7 +328,8 @@ def cmd_collect(a: argparse.Namespace) -> int:
                     continue
                 compared += 1
                 for r in compare(results, baseline):
-                    new.append(dict(summarize(r), file=name, uri=normalize_uri(location(r)[0])))
+                    new.append(dict(summarize(r), level=effective_level(name, r),
+                                    file=name, uri=normalize_uri(location(r)[0])))
             if missing:
                 report["notes"].append("no previous file to compare for: " + ", ".join(missing))
             if files and compared == 0:
@@ -424,7 +440,7 @@ def cmd_summary(a: argparse.Namespace) -> int:
             continue
         counts = {"error": 0, "warning": 0, "note": 0, "none": 0}
         for r in results:
-            counts[level_of(r)] += 1
+            counts[effective_level(os.path.basename(path), r)] += 1
         sev_rows.append((os.path.basename(path), counts["error"], counts["warning"],
                          counts["note"], sum(counts.values())))
 
@@ -481,7 +497,9 @@ def cmd_summary(a: argparse.Namespace) -> int:
               "A scanner failed, crashed or produced no/invalid SARIF. Its findings are "
               "unknown, so this run cannot be treated as clean."]
         L += [f"- {e}" for e in errors]
-    L += ["", "Severity labels are the tools' own. SARIF levels map as: error = high/critical, "
+    L += ["", "Severity labels are the tools' own, with one exception: gitleaks findings "
+          "(reported by gitleaks at `warning`) are counted as `error` here, so a newly "
+          "committed secret trips `fail-on: high`. SARIF levels map as: error = high/critical, "
           "warning = medium, note = low/info. Because SARIF has a single `error` level, "
           "`fail-on: critical` behaves exactly like `fail-on: high`.", ""]
     if threshold is None:

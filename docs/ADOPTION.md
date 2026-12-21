@@ -124,6 +124,6 @@ If a ci-templates release breaks your CI:
   uploads SARIF to the Security tab (paid gate for private repos). See
   the header comment in `.github/workflows/deps.yml`.
 - DevSkim (csharp profile) runs via `microsoft/DevSkim-Action`, pinned by
-  commit SHA. That action installs the DevSkim CLI itself without a fixed
-  version, so the DevSkim rule set can change between runs independently
-  of ci-templates releases.
+  commit SHA to a commit whose Dockerfile installs a fixed DevSkim CLI
+  version (1.0.90), so the rule set only changes with ci-templates
+  releases. The action's base image tag is not digest-pinned upstream.

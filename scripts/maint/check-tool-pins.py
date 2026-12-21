@@ -11,7 +11,11 @@ Checks:
      release download URL: installs must go through
      scripts/ci/install-tools.sh (or the setup-semgrep action, which
      reads the same lock).
-  4. The legacy configs/gitleaks.toml (read only by v1.0.x workflows,
+  4. The DevSkim-Action pin in security-csharp.yml is the commit whose
+     Dockerfile installs a fixed DevSkim CLI version. Bumping it (e.g. a
+     Dependabot PR) requires checking the new commit's Dockerfile first
+     and updating DEVSKIM_ACTION_SHA / the recorded CLI version.
+  5. The legacy configs/gitleaks.toml (read only by v1.0.x workflows,
      which run gitleaks without --redact) keeps its v1.0.2 content, so
      those workflows keep not running gitleaks instead of starting to
      print secrets. See docs/MAINTAINING.md.
@@ -109,6 +113,25 @@ def check_hardcoded(problems: list[str]) -> None:
                     problems.append(f"{rel(path)}:{n}: {what}; install via scripts/ci/install-tools.sh")
 
 
+# microsoft/DevSkim-Action commit (upstream v1 tag) whose Dockerfile runs
+# `dotnet tool install Microsoft.CST.DevSkim.Cli --version 1.0.90`.
+# Earlier pins installed the CLI unpinned, so the rule set could change
+# between runs without any change here.
+DEVSKIM_ACTION_SHA = "734c6ed89671b1c7a5211ed334c79db261e3f221"
+DEVSKIM_CLI_VERSION = "1.0.90"
+
+
+def check_devskim(problems: list[str]) -> None:
+    path = os.path.join(ROOT, ".github", "workflows", "security-csharp.yml")
+    text = open(path, encoding="utf-8").read()
+    if f"microsoft/DevSkim-Action@{DEVSKIM_ACTION_SHA}" not in text:
+        problems.append(
+            "security-csharp.yml: DevSkim-Action pin changed. Verify the new "
+            "commit's Dockerfile pins the DevSkim CLI version, then update "
+            "DEVSKIM_ACTION_SHA / DEVSKIM_CLI_VERSION in check-tool-pins.py "
+            "and the version recorded in docs/MAINTAINING.md / CHANGELOG.md")
+
+
 # sha256 of the non-comment lines of configs/gitleaks.toml as shipped in
 # v1.0.2 (joined with "\n"). Comments may change; the TOML must not.
 LEGACY_GITLEAKS_SHA256 = "c4b1db9dcf4df6ac55af0d7be71401bffb99eb159d349ee754832de4daa9867a"
@@ -132,6 +155,7 @@ def main() -> int:
     check_locks(problems)
     check_binaries(problems)
     check_hardcoded(problems)
+    check_devskim(problems)
     check_legacy_gitleaks(problems)
     for p in problems:
         print(f"tool-pins: {p}", file=sys.stderr)

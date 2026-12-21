@@ -115,6 +115,19 @@ class Collect(unittest.TestCase):
             rep = load(os.path.join(d, "sarif-out/new-findings-x.json"))
             self.assertEqual(sorted(n["ruleId"] for n in rep["new"]), ["r2", "s1"])
 
+    def test_gitleaks_findings_are_promoted_to_error(self):
+        # gitleaks reports secrets at SARIF "warning"; aggregation must
+        # promote them so fail-on: high gates a newly committed secret.
+        self.assertEqual(results.effective_level("gitleaks.sarif", {"level": "warning"}), "error")
+        self.assertEqual(results.effective_level("zizmor.sarif", {"level": "warning"}), "warning")
+        with tempfile.TemporaryDirectory() as d:
+            write(os.path.join(d, "sarif-out/gitleaks.sarif"),
+                  sarif([("generic-api-key", "a.txt", "s", "warning")], tool="gitleaks"))
+            run(["collect", "--job", "hygiene", "--mode", "fast", "--event", "pull_request",
+                 "--expect", "gitleaks.sarif", "--range-scoped", "gitleaks.sarif"], d)
+            rep = load(os.path.join(d, "sarif-out/new-findings-hygiene.json"))
+            self.assertEqual([n["level"] for n in rep["new"]], ["error"])
+
     def test_push_is_never_new(self):
         with tempfile.TemporaryDirectory() as d:
             write(os.path.join(d, "sarif-out/a.sarif"), sarif([("r", "f", "s", "error")]))
