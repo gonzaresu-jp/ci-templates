@@ -50,6 +50,10 @@ decided at release time.
 - Language detection searches subdirectories; unknown profile names are
   reported. `paths-ignore` items are trimmed and also applied to DevSkim.
 - actionlint results are SARIF and count towards totals and `fail-on`.
+- Dependabot no longer proposes isolated bumps of the transitive pins
+  in `configs/locks/` (they break the tools' own version constraints);
+  selftest now installs semgrep and ruff from their hash locks, so an
+  unresolvable lock fails CI.
 
 ### Added
 
