@@ -161,7 +161,10 @@ Covered on every PR and push to `main`:
 
 - Semgrep, ruff, DevSkim: this repository is public, so the profile jobs
   skip SAST. Test changes to those paths in a private test repository
-  (call the workflow at your branch's commit SHA) before releasing.
+  before releasing. An unpinned branch commit still resolves
+  `templates-ref` to `v1` for other repositories, so first create a
+  temporary pinned commit (`scripts/release/internal_refs.py pin
+  <branch-commit-sha>`) and call the workflow at that pinned commit.
 - deps (OSV-Scanner) and deep-mode baselines: they only run on the
   caller's `schedule` event.
 - v1.0.x callers running the newest `actions/*` and `configs/*`.

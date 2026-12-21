@@ -29,6 +29,14 @@ set -u
 prefix="${1:?artifact name prefix required}"
 dest="${2:?destination directory required}"
 
+# The composite action documents being called once per SARIF file in the
+# same job, always with the same destination. Clear any previous call's
+# download and status so stale files cannot be mistaken for this call's
+# baseline (and so `gh run download` does not refuse to overwrite).
+case "$dest" in
+  ""|"/") echo "fetch-baseline: refusing unsafe destination '$dest'" >&2; exit 0 ;;
+esac
+rm -rf "$dest/files" "$dest/status" "$dest/reason" "$dest"/*.err
 mkdir -p "$dest/files"
 status_file="$dest/status"
 reason_file="$dest/reason"
@@ -63,6 +71,7 @@ if [ -z "$branch" ]; then
 fi
 
 if ! run_id="$(gh run list \
+      --repo "$GITHUB_REPOSITORY" \
       --workflow "$workflow_file" \
       --branch "$branch" \
       --event schedule \
@@ -77,7 +86,7 @@ if [ -z "$run_id" ]; then
   finish missing "no previous successful scheduled run of ${workflow_file} on ${branch}"
 fi
 
-if ! gh run download "$run_id" --pattern "${prefix}*" --dir "$dest/files" 2>"$dest/gh-download.err"; then
+if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --pattern "${prefix}*" --dir "$dest/files" 2>"$dest/gh-download.err"; then
   if grep -qi 'no valid artifacts' "$dest/gh-download.err" 2>/dev/null; then
     finish missing "run ${run_id} has no artifact matching ${prefix}* (expired or not produced)"
   fi

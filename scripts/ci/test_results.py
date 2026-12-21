@@ -73,6 +73,13 @@ class Paths(unittest.TestCase):
         self.assertEqual(results.normalize_uri("/github/workspace/x.cs"), "x.cs")
         self.assertEqual(results.normalize_uri("./.github\\workflows\\a.yml"), ".github/workflows/a.yml")
 
+    def test_uri_in_changed_percent_decoding(self):
+        changed = {"dir with space/\u65e5\u672c\u8a9e.py", "literal%20name.py"}
+        self.assertTrue(results.uri_in_changed(
+            "file:///github/workspace/dir%20with%20space/%E6%97%A5%E6%9C%AC%E8%AA%9E.py", changed))
+        self.assertTrue(results.uri_in_changed("literal%20name.py", changed))
+        self.assertFalse(results.uri_in_changed("other%20file.py", changed))
+
 
 class Check(unittest.TestCase):
     def test_rc_and_sarif(self):

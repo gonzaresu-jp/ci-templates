@@ -53,6 +53,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "actions", "sarif-baseline", "scripts"))
@@ -104,6 +105,19 @@ def normalize_uri(uri: str) -> str:
     while u.startswith("./"):
         u = u[2:]
     return u.lstrip("/")
+
+
+def uri_in_changed(uri: str, changed: set) -> bool:
+    """True when a SARIF URI names one of the PR-changed files.
+
+    SARIF artifact URIs are RFC 3986 references, so tools emitting
+    file:// URIs percent-encode spaces and non-ASCII characters, while
+    `git diff --name-only` returns raw paths. Match both the raw and
+    the percent-decoded form so a literal "%" in a path reported by a
+    non-encoding tool still matches.
+    """
+    normalized = normalize_uri(uri)
+    return normalized in changed or urllib.parse.unquote(normalized) in changed
 
 
 def level_of(result: dict) -> str:
@@ -277,7 +291,7 @@ def cmd_collect(a: argparse.Namespace) -> int:
                                    "all full-scan findings are treated as new")
         for name, results in files.items():
             for r in results:
-                if name in range_scoped or changed is None or normalize_uri(location(r)[0]) in changed:
+                if name in range_scoped or changed is None or uri_in_changed(location(r)[0], changed):
                     new.append(dict(summarize(r), file=name, uri=normalize_uri(location(r)[0])))
         report["new_count"] = len(new)
     elif mode == "deep":

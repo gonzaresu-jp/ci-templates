@@ -69,8 +69,9 @@ decided at release time.
 ### Compatibility
 
 - Runs that used to pass can now fail: scan errors fail by default, and
-  gitleaks (previously never running) now reports findings. Callers can
-  set `scan-error: warn` temporarily.
+  gitleaks and zizmor (previously never producing results) now report
+  findings; actionlint findings now also produce SARIF and count
+  towards `fail-on`. Callers can set `scan-error: warn` temporarily.
 - The python profile no longer produces `pip-audit.json`.
 - The maintained gitleaks config moved to `configs/gitleaks/gitleaks.toml`.
   `configs/gitleaks.toml` stays as shipped in v1.0.2 for callers pinned

@@ -120,7 +120,7 @@ def check(root: str, release: bool, expect: str | None) -> list[str]:
         problems.append("marked refs disagree: " + ", ".join(sorted(values)))
 
     if release:
-        if values != {next(iter(values))} or not values or not SHA_RE.match(next(iter(values))):
+        if len(values) != 1 or not SHA_RE.match(next(iter(values))):
             problems.append("release form requires every marked ref to be the same full commit SHA")
         else:
             sha = next(iter(values))
