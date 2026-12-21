@@ -112,7 +112,7 @@ review changes to them like code.
 
 | Tool | Allowed suppression | Not effective |
 |---|---|---|
-| gitleaks | `.gitleaksignore` (finding fingerprints) with a comment line explaining each entry; a generic, project-independent false positive may go into `configs/gitleaks.toml` here (see its header) | your own `.gitleaks.toml` (ci-templates always passes its shared config) |
+| gitleaks | `.gitleaksignore` (finding fingerprints) with a comment line explaining each entry; a generic, project-independent false positive may go into `configs/gitleaks/gitleaks.toml` here (see its header) | your own `.gitleaks.toml` (ci-templates always passes its shared config) |
 | Semgrep | `paths-ignore` for whole directories; `nosemgrep: <rule-id>` with a reason for a single line (Semgrep has no central allowlist); `.semgrepignore` | — |
 | ruff | `paths-ignore`; `# noqa: S<nnn>` with a reason on the line | `pyproject.toml` / `ruff.toml` settings (ruff runs with `--isolated`) |
 | DevSkim | `paths-ignore`; DevSkim's own inline suppression comment | — |

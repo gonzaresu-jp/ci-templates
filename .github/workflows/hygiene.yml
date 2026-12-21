@@ -12,7 +12,7 @@ name: hygiene
 # are scan errors (see docs/TRIAGE.md). Findings never fail this job; the
 # summary job applies fail-on.
 #
-# NOTE: the shared configs (gitleaks.toml, zizmor.yml) are fetched from
+# NOTE: the shared configs (gitleaks/gitleaks.toml, zizmor.yml) are fetched from
 # ci-templates at the `templates-ref` input that security.yml resolves:
 # the release commit for releases (pinned by the release process, see
 # docs/MAINTAINING.md), or the commit under test in ci-templates' own
@@ -138,7 +138,7 @@ jobs:
             --redact \
             --no-banner \
             --exit-code 0 \
-            --config "$ct/configs/gitleaks.toml" \
+            --config "$ct/configs/gitleaks/gitleaks.toml" \
             --report-format sarif \
             --report-path sarif-out/gitleaks.sarif \
             "${log_opts[@]}" \

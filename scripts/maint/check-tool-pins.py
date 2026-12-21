@@ -11,12 +11,17 @@ Checks:
      release download URL: installs must go through
      scripts/ci/install-tools.sh (or the setup-semgrep action, which
      reads the same lock).
+  4. The legacy configs/gitleaks.toml (read only by v1.0.x workflows,
+     which run gitleaks without --redact) keeps its v1.0.2 content, so
+     those workflows keep not running gitleaks instead of starting to
+     print secrets. See docs/MAINTAINING.md.
 
 Exit status: 0 = OK, 1 = drift found.
 """
 from __future__ import annotations
 
 import glob
+import hashlib
 import os
 import re
 import sys
@@ -104,11 +109,30 @@ def check_hardcoded(problems: list[str]) -> None:
                     problems.append(f"{rel(path)}:{n}: {what}; install via scripts/ci/install-tools.sh")
 
 
+# sha256 of the non-comment lines of configs/gitleaks.toml as shipped in
+# v1.0.2 (joined with "\n"). Comments may change; the TOML must not.
+LEGACY_GITLEAKS_SHA256 = "c4b1db9dcf4df6ac55af0d7be71401bffb99eb159d349ee754832de4daa9867a"
+
+
+def check_legacy_gitleaks(problems: list[str]) -> None:
+    path = os.path.join(ROOT, "configs", "gitleaks.toml")
+    if not os.path.isfile(path):
+        problems.append("configs/gitleaks.toml missing (legacy path read by v1.0.x workflows)")
+        return
+    with open(path, encoding="utf-8") as fh:
+        lines = [line for line in fh.read().splitlines() if not line.lstrip().startswith("#")]
+    if hashlib.sha256("\n".join(lines).encode()).hexdigest() != LEGACY_GITLEAKS_SHA256:
+        problems.append(
+            "configs/gitleaks.toml: TOML content changed. This legacy file must stay as "
+            "shipped in v1.0.2 (see docs/MAINTAINING.md); edit configs/gitleaks/gitleaks.toml")
+
+
 def main() -> int:
     problems: list[str] = []
     check_locks(problems)
     check_binaries(problems)
     check_hardcoded(problems)
+    check_legacy_gitleaks(problems)
     for p in problems:
         print(f"tool-pins: {p}", file=sys.stderr)
     if problems:

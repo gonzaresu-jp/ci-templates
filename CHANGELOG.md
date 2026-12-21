@@ -35,7 +35,8 @@ decided at release time.
   scanner's exit code and SARIF output are now checked; failures are
   reported as *scan errors* and fail the run unless `scan-error: warn`.
 - gitleaks never ran successfully since v1.0.0: the shared
-  `configs/gitleaks.toml` did not load in gitleaks 8.30.1. zizmor never
+  `configs/gitleaks.toml` did not load in gitleaks 8.30.1 (new, loading
+  config: `configs/gitleaks/gitleaks.toml`). zizmor never
   produced SARIF since v1.0.0 (unsupported option). Both fixed.
 - Repository visibility is determined from the event payload, then the
   REST API, and otherwise assumed private (SAST runs) instead of being
@@ -71,10 +72,11 @@ decided at release time.
   gitleaks (previously never running) now reports findings. Callers can
   set `scan-error: warn` temporarily.
 - The python profile no longer produces `pip-audit.json`.
-- Callers pinned to v1.0.0–v1.0.2 fetch `configs/*` and `actions/*` at
-  `v1`, so they pick up the new `configs/gitleaks.toml` and gitleaks
-  starts running there **without** `--redact`. Re-pin such callers to
-  the new release (or `@v1`).
+- The maintained gitleaks config moved to `configs/gitleaks/gitleaks.toml`.
+  `configs/gitleaks.toml` stays as shipped in v1.0.2 for callers pinned
+  to v1.0.0–v1.0.2 (their workflows fetch `configs/*` through `v1` and
+  run gitleaks without `--redact`); gitleaks therefore keeps not running
+  for them. Move such callers to the new release to get secret scanning.
 
 ## [1.0.2] - 2026-12-14
 

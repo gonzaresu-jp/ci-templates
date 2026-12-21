@@ -28,7 +28,12 @@ Callers pinned to v1.0.0–v1.0.2 run workflows that reference
   `actions/upload-sarif-artifact`, `actions/sarif-baseline`, their
   inputs, or the paths `configs/semgrep/`, `configs/gitleaks.toml`,
   `configs/zizmor.yml`, `configs/requirements.txt`;
-- keep new inputs optional with backwards-compatible defaults.
+- keep new inputs optional with backwards-compatible defaults;
+- do **not** "fix" `configs/gitleaks.toml`. It is the legacy path read
+  only by v1.0.x workflows, which run gitleaks without `--redact`. As
+  shipped it does not load, so those workflows never run gitleaks; a
+  loading config would make them print detected secrets into logs and
+  artifacts. The maintained config is `configs/gitleaks/gitleaks.toml`.
 
 ## Internal references
 

@@ -23,7 +23,8 @@ authoritative maintainer guide. The essentials:
 - Weaken a scanner's failure handling (e.g. `|| true`, ignoring exit
   codes) — a scanner that fails must surface as a scan error.
 - Rename/remove `actions/*`, their inputs, or the `configs/*` paths
-  listed in "v1.0.x compatibility constraint".
+  listed in "v1.0.x compatibility constraint", or edit the legacy
+  `configs/gitleaks.toml` (see the same section for why).
 
 ## Always
 
