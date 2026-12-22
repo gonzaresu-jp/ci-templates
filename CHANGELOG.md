@@ -24,6 +24,7 @@ release; every tag move (including rollbacks) is recorded here.
   (Refs #19).
 - `docs/ADOPTION.md` section 7: why and how to move a stub off v1.0.x,
   and what to do about old artifacts (Refs #19).
+- selftest uses the composite actions on a real runner (Refs #21).
 
 ### Changed
 
@@ -37,6 +38,7 @@ release; every tag move (including rollbacks) is recorded here.
   `PATH` (Refs #21).
 - The Semgrep step of the four language profiles is one shared script,
   `scripts/ci/run-semgrep.sh`. No change in behaviour (Refs #21).
+- The detect job logs the caller's workflow reference (Refs #21).
 
 ### Fixed
 
@@ -48,6 +50,15 @@ release; every tag move (including rollbacks) is recorded here.
   with an unexpected structure are reported as scan errors instead of
   crashing the job or counting as 0 findings. This includes a SARIF run
   whose `results` is absent or null (Refs #20).
+
+### Compatibility
+
+- Tools that read author, e-mail, date or commit message from
+  `gitleaks.sarif` must get them from the commit SHA instead.
+- A Python installation without the `venv` module can no longer run the
+  installs; GitHub-hosted Ubuntu runners have it.
+- Deep runs and `actions/sarif-baseline` can report more new findings than
+  before for the same results, because duplicates are now counted.
 
 ## [1.1.1] - 2026-12-21
 

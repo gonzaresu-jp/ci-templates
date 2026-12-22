@@ -206,6 +206,13 @@ Covered on every PR and push to `main`:
   result logic, the shared shell scripts and the release checks;
 - installation of every pinned Python tool from its hash lock
   (semgrep, zizmor, ruff), so an unresolvable lock fails here;
+- the composite actions, used through `./actions/...`: `setup-semgrep`
+  puts a working `semgrep` on `PATH` without replacing the job's Python;
+  `run-semgrep.sh` scans this repository with a local test rule;
+  `sarif-baseline` compares the result (without a baseline, because
+  selftest has no scheduled runs); `upload-sarif-artifact` stores it for
+  one day. The job also logs what a `contents: read` token can read from
+  the REST API; that part is information only and never fails;
 - smoke: `security.yml` of the commit under test runs against this
   repository, using this commit's scripts and configs. It exercises
   detect, hygiene (gitleaks, actionlint, zizmor), the summary and the
