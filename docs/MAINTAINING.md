@@ -10,7 +10,7 @@ release this repository. Callers do not need this file.
 | `.github/workflows/security.yml` | Entry reusable workflow (the only file callers reference) | callers |
 | `.github/workflows/security-{js-ts,csharp,java,python}.yml`, `hygiene.yml`, `deps.yml` | Jobs called by `security.yml` via `./` | `security.yml` (same commit) |
 | `.github/workflows/selftest.yml` | This repository's own CI | this repository |
-| `scripts/ci/` | `install-tools.sh` (with `lib/tool-venv.sh`, shared with `actions/setup-semgrep`), `results.py` (result checks, collect, summary), `fetch-baseline.sh`; `test_results.py` (unit tests) | the jobs, fetched at `templates-ref` |
+| `scripts/ci/` | `install-tools.sh` (with `lib/tool-venv.sh`, shared with `actions/setup-semgrep`), `run-semgrep.sh` (the Semgrep step of all language profiles), `results.py` (result checks, collect, summary), `fetch-baseline.sh`; `test_results.py`, `test_shell_scripts.py` (unit tests) | the jobs, fetched at `templates-ref` |
 | `scripts/release/internal_refs.py` | Checks / pins the internal reference (see below) | maintainers, selftest |
 | `scripts/maint/` | `check-tool-pins.py`, `lock-python-tools.sh` | maintainers, selftest |
 | `configs/` | Shared scanner configs, tool registry (`requirements.txt`), hash locks (`locks/`), binary pins (`tools/binaries.lock`), caller templates | the jobs, fetched at `templates-ref` |
@@ -60,6 +60,23 @@ Rules enforced by `python3 scripts/release/internal_refs.py check` (run by
 selftest): every marked value is the same and is `'v1'` or a 40-hex SHA;
 no workflow uses `uses: gonzaresu-jp/ci-templates/...` (use `./` or the
 fetched scripts instead); no literal `ref: v1`-style tag reference.
+
+### What the profile workflows still repeat
+
+The Semgrep step is shared (`scripts/ci/run-semgrep.sh`); a profile only
+passes its job name, output file and rule packs. These parts are repeated
+in every workflow on purpose:
+
+- **Fetch ci-templates scripts and configs**: it is what makes `scripts/`
+  available, so it cannot be a script itself. A composite action is no
+  way out either: `./` resolves in the caller's checkout, and
+  `uses: gonzaresu-jp/ci-templates/...` would need a fixed reference.
+- **Gate, checkout, artifact upload**: `if:` conditions, `uses:` steps and
+  job outputs can only be written in the workflow.
+- **Collect results**: already one `results.py collect` call; what differs
+  is the list of SARIF files.
+
+When you change one of these, change all of them.
 
 ## Release procedure
 
@@ -200,8 +217,9 @@ Run before opening a PR (Linux or WSL; Python ≥ 3.12):
 bash scripts/ci/install-tools.sh actionlint zizmor   # or use your own copies of the pinned versions
 python3 scripts/maint/check-tool-pins.py
 python3 scripts/ci/test_results.py
+python3 scripts/ci/test_shell_scripts.py
 python3 scripts/release/internal_refs.py check
 actionlint
 zizmor --persona=regular --config configs/zizmor.yml --collect=workflows,actions,dependabot .
-shellcheck scripts/ci/*.sh scripts/maint/*.sh
+shellcheck -x scripts/ci/*.sh scripts/ci/lib/*.sh scripts/maint/*.sh
 ```

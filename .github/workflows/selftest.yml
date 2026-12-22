@@ -41,6 +41,9 @@ jobs:
       - name: Unit tests (results.py, compare_sarif.py)
         run: python3 scripts/ci/test_results.py
 
+      - name: Unit tests (run-semgrep.sh, tool-venv.sh)
+        run: python3 scripts/ci/test_shell_scripts.py
+
       - name: Internal ci-templates references (release pinning contract)
         run: python3 scripts/release/internal_refs.py check
 

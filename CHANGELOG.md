@@ -25,6 +25,8 @@ release; every tag move (including rollbacks) is recorded here.
   unchanged, but the `semgrep` Python package can no longer be imported
   from the job's own `python3`, and `~/.local/bin` is no longer added to
   `PATH` (Refs #21).
+- The Semgrep step of the four language profiles is one shared script,
+  `scripts/ci/run-semgrep.sh`. No change in behaviour (Refs #21).
 
 ### Fixed
 
