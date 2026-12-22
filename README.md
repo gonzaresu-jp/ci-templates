@@ -78,10 +78,11 @@ No secrets are required anywhere, and `pull_request_target` is never used.
    `fail-on` and `scan-error`.
 
 Every scanner is installed from a pinned version with an integrity check
-(SHA-256 for release binaries, hash-locked `pip` installs for Python
-tools), and nothing builds or runs the caller's code. Results are kept as
+(SHA-256 for release binaries, hash-locked `pip` installs into separate
+virtual environments for Python tools), and nothing builds or runs the caller's code. Results are kept as
 artifacts `security-sarif-<job>-<sha>` (7 days for fast runs, 30 days for
-deep runs). How "new" is decided per tool and mode: [`docs/TRIAGE.md`](docs/TRIAGE.md).
+deep runs); gitleaks' report is stored without secret values and without
+commit author data or messages. How "new" is decided per tool and mode: [`docs/TRIAGE.md`](docs/TRIAGE.md).
 
 ## Pinning
 
@@ -97,8 +98,9 @@ Since the release that introduced this section, everything a pinned
 release fetches from ci-templates at run time — the sibling workflows,
 the shared scripts and configs — comes from that release's own commit,
 so pinning a tag or SHA really pins the whole template. (Releases up to
-v1.0.2 resolved their internal parts through the moving `v1` tag; do not
-pin to those for that reason.) Referencing `@main` is prohibited.
+v1.0.2 resolved their internal parts through the moving `v1` tag; if your
+stub pins one of those, see
+[Moving off v1.0.x](docs/ADOPTION.md#7-moving-off-v10x-re-pinning).) Referencing `@main` is prohibited.
 
 ## Versioning and releases
 

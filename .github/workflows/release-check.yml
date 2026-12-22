@@ -1,0 +1,59 @@
+name: release-check
+
+# Checks pushed release tags (vX.Y.Z) and major tags (vX): the tagged
+# commit must be in release form (internal references pinned to the
+# released tree), and a vX.Y.Z tag needs its CHANGELOG section. The rules
+# are in scripts/release/internal_refs.py.
+#
+# This reports a bad tag; it cannot prevent one, because it runs after the
+# push. A tag push runs the workflow file of the *tagged* commit, so tags
+# on releases older than this file are not checked automatically (e.g. a
+# rollback). For those, start the workflow by hand from main with the tag
+# name. See docs/MAINTAINING.md ("Release procedure").
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: >-
+          Existing tag to check, e.g. v1. Empty = check the selected branch
+          or tag itself (a branch must be in release form).
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  release-form:
+    name: release form
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # ancestor and diff checks need history and tags
+          persist-credentials: false
+
+      - name: Check internal references and CHANGELOG
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          script="$PWD/scripts/release/internal_refs.py"
+          args=(check --release)
+          if [ -n "$INPUT_TAG" ]; then
+            # Check the tagged tree with this commit's script: the tree of an
+            # older release may not have the script or this option.
+            git worktree add --quiet --detach "$RUNNER_TEMP/tagged" "refs/tags/$INPUT_TAG"
+            cd "$RUNNER_TEMP/tagged"
+            args+=("--tag=$INPUT_TAG")
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            args+=("--tag=$GITHUB_REF_NAME")
+          fi
+          echo "checking $(git rev-parse HEAD) (${INPUT_TAG:-$GITHUB_REF})"
+          python3 "$script" "${args[@]}"

@@ -117,6 +117,64 @@ If a ci-templates release breaks your CI:
 - If your stub pins a SHA or release tag, nothing changes for you until
   you update the pin.
 
+## 7. Moving off v1.0.x (re-pinning)
+
+This applies to you if your stub references `v1.0.0`, `v1.0.1`, `v1.0.2`
+or one of their commits. A stub that uses `@v1` already runs the newest
+release and needs no change.
+
+Why a v1.0.x pin should not stay:
+
+- **It is not a real pin.** v1.0.x workflows load their composite actions
+  and configs through the moving `v1` tag. Your runs combine old
+  workflows with code from later releases.
+- **There is no secret scanning.** gitleaks does not start with the config
+  those workflows load, and the run still looks clean.
+- **Failures are invisible.** Scanner errors are discarded (`|| true`) and
+  count as "0 findings".
+- **Python projects:** pip-audit resolves the project's own requirements,
+  which can run build code of the scanned project in the CI job.
+- **Output is not masked.** The old workflows call gitleaks without
+  redaction. That is why the config they load is left as it is: making it
+  work would put secret values into logs and artifacts.
+
+All of this is in the old workflow files themselves, so later releases of
+ci-templates cannot repair it. Only changing your reference does.
+
+Steps:
+
+- [ ] Find the newest v1.x release in [`CHANGELOG.md`](../CHANGELOG.md)
+      and read the *Compatibility* notes of every release after yours.
+      Expect new findings and possibly failing runs: scanners that never
+      worked now report, and scan errors fail the run by default.
+- [ ] Update the `uses:` line of your stub to that release: either its tag
+      or, for important repositories, its full commit SHA with a version
+      comment.
+      ```yaml
+      uses: gonzaresu-jp/ci-templates/.github/workflows/security.yml@<full commit SHA> # v1.x.y
+      ```
+      Use the SHA of the commit, not of the tag object:
+      `git ls-remote https://github.com/gonzaresu-jp/ci-templates 'v1.x.y^{}'`.
+- [ ] Enable Dependabot for the `github-actions` ecosystem
+      (`configs/dependabot.template.yml`), so the reference does not fall
+      behind again.
+- [ ] Open a pull request with the change and read the summary of its
+      `security` run:
+  - [ ] `hygiene` has the status *ran*;
+  - [ ] `gitleaks.sarif`, `actionlint.sarif` and `zizmor.sarif` are listed
+        under *Findings per SARIF file*;
+  - [ ] there is no *Scan errors* section. If there is one, see
+        `docs/TRIAGE.md`; do not switch to `scan-error: warn` for good.
+
+Old artifacts: re-pinning does not change what earlier runs stored.
+Artifacts expire after 7 days (fast runs) or 30 days (deep runs). Until
+then they can contain secret values, for example in code excerpts of a
+finding, or, up to v1.1.1, in commit messages copied into
+`gitleaks.sarif`. If that is possible in your repository, delete the
+`security-sarif-*` artifacts of the affected runs instead of waiting, and
+rotate the secrets: anyone who could read the runs may have downloaded
+them.
+
 ## Known exceptions (v1)
 
 - OSV-Scanner is run as a pinned binary rather than via

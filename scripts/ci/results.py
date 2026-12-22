@@ -21,6 +21,13 @@ Subcommands (all paths are relative to the job's working directory):
   actionlint-sarif IN.json OUT.sarif
             Convert `actionlint -format '{{json .}}'` output to SARIF so
             actionlint findings are counted like every other tool's.
+            Exits 1 without leaving OUT behind when IN is not the expected
+            JSON.
+
+  gitleaks-sarif IN.sarif OUT.sarif
+            Copy gitleaks' SARIF report without the personal metadata it
+            adds from git (see clean_gitleaks). Exits 1 without leaving
+            OUT behind when IN is not the expected SARIF.
 
   empty-sarif TOOL OUT.sarif
             Write a valid SARIF log with no results (e.g. OSV-Scanner found
@@ -121,8 +128,8 @@ def uri_in_changed(uri: str, changed: set) -> bool:
 
 
 def level_of(result: dict) -> str:
-    level = result.get("level", "warning")
-    return level if level in LEVEL_RANK else "warning"
+    level = result.get("level")
+    return level if isinstance(level, str) and level in LEVEL_RANK else "warning"
 
 
 def effective_level(sarif_name: str, result: dict) -> str:
@@ -131,8 +138,8 @@ def effective_level(sarif_name: str, result: dict) -> str:
     gitleaks reports every finding at SARIF ``warning`` (= medium), so a
     newly committed secret would not trip ``fail-on: high``. A leaked
     secret is not a medium finding: ci-templates promotes gitleaks
-    results to ``error`` (= high) when it aggregates them. The SARIF
-    artifact itself is left as gitleaks wrote it.
+    results to ``error`` (= high) when it aggregates them. The level in
+    the SARIF artifact stays as gitleaks wrote it.
     """
     if sarif_name == "gitleaks.sarif":
         return "error"
@@ -220,29 +227,104 @@ def sarif_log(tool: str, results: list[dict], uri: str) -> dict:
     }
 
 
-def cmd_actionlint_sarif(a: argparse.Namespace) -> int:
-    with open(a.input, encoding="utf-8") as fh:
-        text = fh.read().strip()
-    items = json.loads(text) if text else []
+def convert(a: argparse.Namespace, tool: str, build) -> int:
+    """Write build(a.input) to a.output, or fail leaving no output at all."""
+    if os.path.exists(a.output):
+        os.remove(a.output)
+    try:
+        log = build(a.input)
+    except RecursionError:
+        annotate("error", "ci-templates scan error", f"{tool}: report is nested too deeply")
+        return 1
+    except (OSError, ValueError) as exc:
+        annotate("error", "ci-templates scan error", f"{tool}: unusable report ({exc})")
+        return 1
+    with open(a.output, "w", encoding="utf-8") as fh:
+        json.dump(log, fh, indent=2)
+    print(f"{tool}: {sum(len(r['results']) for r in log['runs'])} finding(s) -> {a.output}")
+    return 0
+
+
+def field(item: dict, name: str, kind: type, default):
+    """item[name] checked against kind; default when absent or null."""
+    value = item.get(name)
+    if value is None:
+        return default
+    if not isinstance(value, kind) or isinstance(value, bool):
+        raise ValueError(f"'{name}' is not of type {kind.__name__}")
+    return value
+
+
+def actionlint_log(path: str) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        items = json.load(fh)
+    # A clean run prints "[]" (observed with the pinned version), so empty
+    # output or null means the output is broken, not that nothing was found.
+    if not isinstance(items, list):
+        raise ValueError("not a JSON array")
     results = []
-    for it in items:
-        print(f"{it.get('filepath')}:{it.get('line')}:{it.get('column')}: {it.get('message')} [{it.get('kind')}]")
+    for i, it in enumerate(items):
+        if not isinstance(it, dict):
+            raise ValueError(f"item {i} is not an object")
+        message, kind = field(it, "message", str, ""), field(it, "kind", str, "unknown")
+        filepath = field(it, "filepath", str, "")
+        line, column = field(it, "line", int, 1) or 1, field(it, "column", int, 1) or 1
+        print(f"{filepath}:{line}:{column}: {message} [{kind}]")
         results.append({
-            "ruleId": f"actionlint/{it.get('kind', 'unknown')}",
+            "ruleId": f"actionlint/{kind}",
             # actionlint has no severities; every finding is a real defect
             # in a workflow file, reported as "warning" (= medium).
             "level": "warning",
-            "message": {"text": it.get("message", "")},
+            "message": {"text": message},
             "locations": [{"physicalLocation": {
-                "artifactLocation": {"uri": normalize_uri(it.get("filepath", ""))},
-                "region": {"startLine": it.get("line") or 1, "startColumn": it.get("column") or 1,
-                           "snippet": {"text": (it.get("snippet") or "").split("\n")[0]}},
+                "artifactLocation": {"uri": normalize_uri(filepath)},
+                "region": {"startLine": line, "startColumn": column,
+                           "snippet": {"text": field(it, "snippet", str, "").split("\n")[0]}},
             }}],
         })
-    with open(a.output, "w", encoding="utf-8") as fh:
-        json.dump(sarif_log("actionlint", results, "https://github.com/rhysd/actionlint"), fh, indent=2)
-    print(f"actionlint: {len(results)} finding(s) -> {a.output}")
-    return 0
+    return sarif_log("actionlint", results, "https://github.com/rhysd/actionlint")
+
+
+def cmd_actionlint_sarif(a: argparse.Namespace) -> int:
+    return convert(a, "actionlint", actionlint_log)
+
+
+# What survives of a gitleaks result. These are allowlists, so metadata
+# that a later gitleaks version adds is dropped until someone reviews it.
+GITLEAKS_RESULT_KEYS = ("ruleId", "ruleIndex", "level", "message", "locations")
+GITLEAKS_FINGERPRINT_KEYS = ("commitSha",)
+
+
+def clean_gitleaks(path: str) -> dict:
+    """gitleaks' SARIF log without personal metadata.
+
+    Even with --redact, gitleaks 8.30.1 puts the commit's author name,
+    e-mail address, date and complete commit message into every result's
+    partialFingerprints. The message is not redacted either, so it can
+    repeat a secret. None of it is needed for triage: rule, file, line and
+    commit SHA are kept, which is also what a .gitleaksignore entry is
+    made of, and whoever may read the repository can look up the rest
+    from the SHA.
+    """
+    load_results(path)  # validates runs and results
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    runs = []
+    for run in data["runs"]:
+        results = []
+        for r in run["results"]:
+            kept = {k: r[k] for k in GITLEAKS_RESULT_KEYS if k in r}
+            prints = field(r, "partialFingerprints", dict, {})
+            prints = {k: field(prints, k, str, "") for k in GITLEAKS_FINGERPRINT_KEYS if k in prints}
+            if prints:
+                kept["partialFingerprints"] = prints
+            results.append(kept)
+        runs.append({"tool": field(run, "tool", dict, {}), "results": results})
+    return {k: data[k] for k in ("$schema", "version") if k in data} | {"runs": runs}
+
+
+def cmd_gitleaks_sarif(a: argparse.Namespace) -> int:
+    return convert(a, "gitleaks", clean_gitleaks)
 
 
 def cmd_empty_sarif(a: argparse.Namespace) -> int:
@@ -366,6 +448,50 @@ def find_file(root: str, name: str) -> str | None:
     return None
 
 
+def load_report(path: str) -> dict:
+    """A new-findings-*.json report; ValueError when it is not usable."""
+    with open(path, encoding="utf-8") as fh:
+        try:
+            data = json.load(fh)
+        except RecursionError:
+            raise ValueError("JSON is nested too deeply") from None
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    for key in ("job", "mode", "status", "baseline_status", "baseline_reason"):
+        data[key] = field(data, key, str, "")
+    data["total"] = field(data, "total", int, 0)
+    field(data, "new_count", int, None)  # null = could not be determined
+    for key, kind in (("errors", str), ("notes", str), ("new", dict)):
+        data[key] = field(data, key, list, [])
+        if not all(isinstance(x, kind) for x in data[key]):
+            raise ValueError(f"'{key}' has an item that is not of type {kind.__name__}")
+    for item in data["new"]:
+        for key in ("ruleId", "level", "uri", "file"):
+            item[key] = field(item, key, str, "")
+        field(item, "line", int, None)
+    return data
+
+
+def load_needs(text: str, errors: list[str]) -> dict:
+    """The `needs` context; problems are appended to errors."""
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        errors.append("the job results (NEEDS_JSON) are missing or not a JSON object; "
+                      "which jobs ran is unknown")
+        return {}
+    needs = {}
+    for job, info in data.items():
+        if (not isinstance(info, dict) or not isinstance(info.get("result"), str)
+                or not isinstance(info.get("outputs") or {}, dict)):
+            errors.append(f"job {job}: unusable entry in the job results (NEEDS_JSON)")
+            continue
+        needs[job] = info
+    return needs
+
+
 def write_report(job: str, report: dict) -> None:
     with open(os.path.join(OUT_DIR, f"new-findings-{job}.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2)
@@ -378,10 +504,10 @@ def cmd_summary(a: argparse.Namespace) -> int:
     fail_on = (env.get("FAIL_ON") or "none").strip().lower()
     scan_error = (env.get("SCAN_ERROR") or "fail").strip().lower()
     visibility = env.get("VISIBILITY", "")
-    needs = json.loads(env.get("NEEDS_JSON") or "{}")
     sarif_dir = a.dir
 
     errors: list[str] = []
+    needs = load_needs(env.get("NEEDS_JSON") or "", errors)
     notes: list[str] = [n for n in (env.get("DETECT_NOTES") or "").split("|") if n.strip()]
     if fail_on not in ("none", *THRESHOLD):
         errors.append(f"input fail-on='{fail_on}' is not one of none, medium, high, critical")
@@ -394,8 +520,7 @@ def cmd_summary(a: argparse.Namespace) -> int:
     reports = {}
     for path in sorted(glob.glob(os.path.join(sarif_dir, "new-findings-*.json"))):
         try:
-            with open(path, encoding="utf-8") as fh:
-                data = json.load(fh)
+            data = load_report(path)
             reports[data.get("job") or os.path.basename(path)[13:-5]] = data
         except (OSError, ValueError) as exc:
             errors.append(f"{os.path.basename(path)}: unreadable ({exc})")
@@ -519,13 +644,16 @@ def cmd_summary(a: argparse.Namespace) -> int:
     text = "\n".join(L) + "\n"
     print(text)
     if env.get("GITHUB_STEP_SUMMARY"):
-        with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+        with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8", errors="backslashreplace") as fh:
             fh.write(text)
     return 1 if (fail_findings or fail_errors) else 0
 
 
 # ---------------------------------------------------------------- main
 def main() -> int:
+    # Tool output may hold characters that cannot be encoded (lone
+    # surrogates from JSON escapes); printing them must not abort a job.
+    sys.stdout.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -565,8 +693,13 @@ def main() -> int:
     c = sub.add_parser("summary")
     c.add_argument("--dir", default="all-sarif")
 
+    c = sub.add_parser("gitleaks-sarif")
+    c.add_argument("input")
+    c.add_argument("output")
+
     a = ap.parse_args()
     return {"check": cmd_check, "paths": cmd_paths, "actionlint-sarif": cmd_actionlint_sarif,
+            "gitleaks-sarif": cmd_gitleaks_sarif,
             "empty-sarif": cmd_empty_sarif, "collect": cmd_collect,
             "summary": cmd_summary}[a.cmd](a)
 

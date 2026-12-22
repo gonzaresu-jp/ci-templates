@@ -130,9 +130,16 @@ jobs:
           # SARIF report (region.snippet becomes "REDACTED"; verified with
           # gitleaks 8.30.1). The SARIF is uploaded as an artifact, so it
           # must never carry the raw secret.
+          # --redact does not cover the commit metadata gitleaks adds (author,
+          # e-mail, full commit message). The report is therefore written
+          # outside sarif-out, and only the cleaned copy goes into the
+          # directory that is uploaded: if cleaning fails there is no
+          # gitleaks.sarif at all, which is recorded as a scan error.
           # --exit-code 0: findings exit 0, so any non-zero exit is an error.
           # The repository's .gitleaksignore (fingerprint list) is honoured;
           # protect it with CODEOWNERS (docs/ADOPTION.md).
+          raw="$RUNNER_TEMP/gitleaks-raw.sarif"
+          rm -f "$raw"
           rc=0
           gitleaks git \
             --redact \
@@ -140,10 +147,19 @@ jobs:
             --exit-code 0 \
             --config "$ct/configs/gitleaks/gitleaks.toml" \
             --report-format sarif \
-            --report-path sarif-out/gitleaks.sarif \
+            --report-path "$raw" \
             "${log_opts[@]}" \
             . || rc=$?
-          python3 "$ct/scripts/ci/results.py" check --job hygiene --tool gitleaks --rc "$rc" --ok 0 --sarif sarif-out/gitleaks.sarif
+          problem=()
+          if [ -f "$raw" ] && ! python3 "$ct/scripts/ci/results.py" gitleaks-sarif "$raw" sarif-out/gitleaks.sarif; then
+            rm -f sarif-out/gitleaks.sarif
+            if [ "$rc" -eq 0 ]; then
+              problem=(--fail "personal metadata could not be removed from the report, so it was discarded")
+            fi
+          fi
+          rm -f "$raw"
+          python3 "$ct/scripts/ci/results.py" check --job hygiene --tool gitleaks --rc "$rc" --ok 0 \
+            --sarif sarif-out/gitleaks.sarif "${problem[@]}"
 
       - name: Run actionlint (caller workflows)
         run: |
@@ -151,13 +167,17 @@ jobs:
           # actionlint inspects ./.github/workflows of the caller repo.
           # Exit 0 = clean, 1 = problems found, 2/3 = usage or fatal error.
           rc=0
+          problem=()
           actionlint -format '{{json .}}' > "$RUNNER_TEMP/actionlint.json" || rc=$?
           if [ "$rc" -le 1 ]; then
-            python3 "$ct/scripts/ci/results.py" actionlint-sarif "$RUNNER_TEMP/actionlint.json" sarif-out/actionlint.sarif
+            if ! python3 "$ct/scripts/ci/results.py" actionlint-sarif "$RUNNER_TEMP/actionlint.json" sarif-out/actionlint.sarif; then
+              problem=(--fail "its output could not be converted to SARIF")
+            fi
           else
             cat "$RUNNER_TEMP/actionlint.json"
           fi
-          python3 "$ct/scripts/ci/results.py" check --job hygiene --tool actionlint --rc "$rc" --ok 0,1 --sarif sarif-out/actionlint.sarif
+          python3 "$ct/scripts/ci/results.py" check --job hygiene --tool actionlint --rc "$rc" --ok 0,1 \
+            --sarif sarif-out/actionlint.sarif "${problem[@]}"
 
       - name: Run zizmor (caller workflows and composite actions)
         env:

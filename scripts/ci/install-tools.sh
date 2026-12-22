@@ -11,9 +11,10 @@
 # - Python tools are installed from hash-locked requirement files with
 #   `--require-hashes --only-binary=:all:`: every package, including
 #   transitive dependencies, must match a recorded hash, and no source
-#   distribution is ever built.
-# - Tools go to $RUNNER_TEMP/ci-templates-bin and ~/.local/bin; both are
-#   added to GITHUB_PATH for later steps and to PATH for this one, and the
+#   distribution is ever built. Each tool gets its own virtual environment
+#   (see lib/tool-venv.sh); if one cannot be created the step fails.
+# - All commands go to $RUNNER_TEMP/ci-templates-bin, which is added to
+#   GITHUB_PATH for later steps and to PATH for this one, and the
 #   installed versions are printed.
 set -euo pipefail
 
@@ -24,16 +25,13 @@ fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 lock="$root/configs/tools/binaries.lock"
-bin_dir="${RUNNER_TEMP:-/tmp}/ci-templates-bin"
 dl_dir="${RUNNER_TEMP:-/tmp}/ci-templates-dl"
-mkdir -p "$bin_dir" "$dl_dir"
+mkdir -p "$dl_dir"
 
-user_bin="$(python3 -c 'import site, os; print(os.path.join(site.getuserbase(), "bin"))')"
-export PATH="$bin_dir:$user_bin:$PATH"
-if [ -n "${GITHUB_PATH:-}" ]; then
-  echo "$bin_dir" >> "$GITHUB_PATH"
-  echo "$user_bin" >> "$GITHUB_PATH"
-fi
+# shellcheck source=scripts/ci/lib/tool-venv.sh
+. "$root/scripts/ci/lib/tool-venv.sh"
+bin_dir="$ct_bin_dir"
+ct_add_path
 
 install_binary() {
   local name="$1" line version sha member url file
@@ -64,8 +62,9 @@ install_python() {
     echo "::error::missing hash lock configs/locks/$name.txt" >&2
     return 1
   fi
-  python3 -m pip install --user --ignore-installed --quiet --disable-pip-version-check \
-    --require-hashes --only-binary=:all: -r "$req"
+  ct_new_venv "$name"
+  ct_pip_install "$name" --quiet --require-hashes --only-binary=:all: -r "$req"
+  ct_link_commands "$name"
   echo "installed $name from configs/locks/$name.txt (hashes verified)"
 }
 

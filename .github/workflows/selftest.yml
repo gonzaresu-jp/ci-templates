@@ -41,6 +41,12 @@ jobs:
       - name: Unit tests (results.py, compare_sarif.py)
         run: python3 scripts/ci/test_results.py
 
+      - name: Unit tests (run-semgrep.sh, tool-venv.sh)
+        run: python3 scripts/ci/test_shell_scripts.py
+
+      - name: Unit tests (internal_refs.py)
+        run: python3 scripts/release/test_internal_refs.py
+
       - name: Internal ci-templates references (release pinning contract)
         run: python3 scripts/release/internal_refs.py check
 
@@ -57,6 +63,109 @@ jobs:
             --config configs/zizmor.yml \
             --collect=workflows,actions,dependabot \
             .
+
+  composite-actions:
+    name: composite actions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Record the job's own python3
+        run: echo "PYTHON_BEFORE=$(command -v python3)" >> "$GITHUB_ENV"
+
+      - name: setup-semgrep
+        uses: ./actions/setup-semgrep # zizmor: ignore[self-repository] -- ./ is the checked-out commit under test
+
+      # The action's contract: semgrep (locked version) is on PATH for later
+      # steps, and the job's python3 stays usable, including the
+      # `pip install --user` that v1.0.x workflows run next.
+      - name: Check semgrep on PATH and the job's python3
+        run: |
+          want="$(sed -n 's/^semgrep==//p' configs/requirements.txt)"
+          got="$(semgrep --version)"
+          echo "semgrep: $(command -v semgrep) $got (locked: $want); python3: $(command -v python3)"
+          [ "$got" = "$want" ]
+          [ "$(command -v python3)" = "$PYTHON_BEFORE" ]
+          python3 -m pip install --user --dry-run --quiet --disable-pip-version-check \
+            --require-hashes --only-binary=:all: -r configs/locks/ruff.txt
+
+      # A local rule instead of a registry pack: no network, and a match in
+      # this repository is certain.
+      - name: run-semgrep.sh with a local rule
+        env:
+          MODE: fast
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          cat > "$RUNNER_TEMP/selftest-rule.yml" <<'YAML'
+          rules:
+            - id: selftest-sha256
+              languages: [python]
+              severity: INFO
+              message: selftest rule, not a finding
+              pattern: hashlib.sha256(...)
+          YAML
+          bash scripts/ci/run-semgrep.sh selftest sarif-out/semgrep-selftest.sarif "$RUNNER_TEMP/selftest-rule.yml"
+          if [ -f sarif-out/scan-errors-selftest.txt ]; then
+            exit 1
+          fi
+
+      - name: sarif-baseline
+        id: baseline
+        uses: ./actions/sarif-baseline # zizmor: ignore[self-repository] -- ./ is the checked-out commit under test
+        with:
+          current-sarif: sarif-out/semgrep-selftest.sarif
+          artifact-name-prefix: selftest-composite-actions-
+
+      # selftest has no scheduled runs, so there is never a baseline.
+      - name: Check sarif-baseline outputs
+        env:
+          TOTAL: ${{ steps.baseline.outputs.total-count }}
+          STATUS: ${{ steps.baseline.outputs.baseline-status }}
+          REASON: ${{ steps.baseline.outputs.baseline-reason }}
+        run: |
+          echo "total=$TOTAL status=$STATUS reason=$REASON"
+          [ "$TOTAL" -gt 0 ]
+          [ "$STATUS" = "missing" ] || [ "$STATUS" = "error" ]
+
+      - name: upload-sarif-artifact
+        uses: ./actions/upload-sarif-artifact # zizmor: ignore[self-repository] -- ./ is the checked-out commit under test
+        with:
+          name: selftest-composite-actions-${{ github.run_attempt }}
+          path: sarif-out
+          retention-days: '1'
+
+      - name: Download the artifact again
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selftest-composite-actions-${{ github.run_attempt }}
+          path: downloaded
+
+      - name: Check the downloaded artifact
+        run: cmp sarif-out/semgrep-selftest.sarif downloaded/semgrep-selftest.sarif
+
+      # Not a check: records what a `contents: read` token can do, which
+      # decides whether visibility detection and deep baselines can work.
+      # Results for a private repository may differ.
+      - name: Log what this token can read (information only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          probe() {
+            if out="$("$@" 2>&1)"; then echo "OK: $*"; else echo "FAILED: $*"; fi
+            echo "  $(head -n 1 <<< "$out")"
+          }
+          echo "GITHUB_WORKFLOW_REF: $GITHUB_WORKFLOW_REF"
+          probe gh api "repos/$GITHUB_REPOSITORY" --jq .private
+          probe gh run list --repo "$GITHUB_REPOSITORY" --workflow selftest.yml --branch main \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          run_id="$out"
+          if [[ "$run_id" =~ ^[0-9]+$ ]]; then
+            probe gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+              --pattern 'security-sarif-hygiene-*' --dir "$RUNNER_TEMP/probe"
+          fi
 
   smoke:
     name: smoke (dogfooding security.yml)

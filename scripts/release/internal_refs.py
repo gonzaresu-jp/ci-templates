@@ -19,6 +19,11 @@ Subcommands:
   check --release    Additionally require the release form and verify the
                      pinned SHA exists, is an ancestor of HEAD and has the
                      same scripts/, configs/ and actions/ as HEAD.
+  check --tag TAG    `check --release` for the commit that TAG names or
+                     will name (run by release-check.yml on every pushed
+                     release tag). For vX.Y.Z, CHANGELOG.md must also have
+                     a "## [X.Y.Z]" section; a major tag (vX) only needs
+                     the release form. Other tag names are rejected.
   pin [SHA]          Rewrite every marked ref to SHA (default: HEAD) and
                      run `check --release` against the working tree.
   unpin              Rewrite every marked ref back to 'v1'.
@@ -44,6 +49,8 @@ MARKED_VALUE_RE = re.compile(r"""(['"])([^'"]*)\1(\s*)""" + re.escape(MARKER))
 SELF_USES_RE = re.compile(r"^\s*-?\s*uses:\s*" + re.escape(REPO) + r"/", re.MULTILINE)
 # A checkout/fetch of ci-templates at a literal tag such as `ref: v1`.
 LITERAL_TAG_REF_RE = re.compile(r"^\s*ref:\s*['\"]?v\d+(\.\d+)*['\"]?\s*(#.*)?$", re.MULTILINE)
+RELEASE_TAG_RE = re.compile(r"v(\d+\.\d+\.\d+)")
+MAJOR_TAG_RE = re.compile(r"v\d+")
 # The released tree must be identical to the working tree here.
 SHARED_PATHS = ["scripts", "configs", "actions"]
 
@@ -142,6 +149,21 @@ def check(root: str, release: bool, expect: str | None) -> list[str]:
     return problems
 
 
+def check_tag(root: str, tag: str) -> list[str]:
+    """Problems with TAG as the name of the release in the working tree."""
+    if MAJOR_TAG_RE.fullmatch(tag):
+        return []
+    m = RELEASE_TAG_RE.fullmatch(tag)
+    if not m:
+        return [f"tag '{tag}' is neither a release tag (vX.Y.Z) nor a major tag (vX)"]
+    path = os.path.join(root, "CHANGELOG.md")
+    heading = f"## [{m.group(1)}]"
+    lines = read(path).splitlines() if os.path.isfile(path) else []
+    if not any(line == heading or line.startswith(heading + " ") for line in lines):
+        return [f"CHANGELOG.md has no '{heading}' section for tag {tag}"]
+    return []
+
+
 def rewrite(root: str, new_value: str) -> int:
     changed = 0
     for path in scanned_files(root):
@@ -162,6 +184,7 @@ def main() -> int:
     c = sub.add_parser("check")
     c.add_argument("--release", action="store_true")
     c.add_argument("--expect", help="expected pinned SHA (release form)")
+    c.add_argument("--tag", help="release or major tag to check for; implies --release")
     p = sub.add_parser("pin")
     p.add_argument("sha", nargs="?")
     sub.add_parser("unpin")
@@ -169,7 +192,11 @@ def main() -> int:
     root = repo_root()
 
     if args.cmd in (None, "check"):
-        problems = check(root, getattr(args, "release", False), getattr(args, "expect", None))
+        tag = getattr(args, "tag", None)
+        release = getattr(args, "release", False) or tag is not None
+        problems = check(root, release, getattr(args, "expect", None))
+        if tag is not None:
+            problems += check_tag(root, tag)
     elif args.cmd == "pin":
         if git("status", "--porcelain", "--", *SHARED_PATHS, root=root).stdout.strip():
             print(f"refusing to pin: uncommitted changes under {', '.join(SHARED_PATHS)}", file=sys.stderr)

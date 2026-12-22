@@ -124,27 +124,10 @@ jobs:
           CONFIG_EXTRA: ${{ inputs.semgrep-config-extra }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          mkdir -p sarif-out
-          args=(--metrics=off --sarif --output sarif-out/semgrep-csharp.sarif)
-          args+=(--config p/csharp)
-          if [ -n "$CONFIG_EXTRA" ]; then
-            args+=(--config "$CONFIG_EXTRA")
-          fi
-          mapfile -t ignores < <(python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" paths "$PATHS_IGNORE")
-          for item in "${ignores[@]}"; do
-            args+=(--exclude "$item")
-          done
-          # Fast mode on a pull request: only findings that are new
-          # relative to the PR base are reported.
-          if [ "$MODE" = "fast" ] && [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
-            args+=(--baseline-commit "$BASE_SHA")
-          fi
-          # Without --error, Semgrep exits 0 with or without findings; any
-          # other exit code is an error (it may still write a SARIF file).
-          rc=0
-          semgrep scan "${args[@]}" . || rc=$?
-          python3 "$RUNNER_TEMP/ci-templates/scripts/ci/results.py" check --job csharp --tool semgrep --rc "$rc" --ok 0 --sarif sarif-out/semgrep-csharp.sarif
+        run: >-
+          bash "$RUNNER_TEMP/ci-templates/scripts/ci/run-semgrep.sh"
+          csharp sarif-out/semgrep-csharp.sarif
+          p/csharp
 
       - name: DevSkim ignore globs (paths-ignore)
         id: devskim-globs

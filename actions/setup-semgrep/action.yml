@@ -2,7 +2,8 @@ name: setup-semgrep
 description: >-
   Install Semgrep CE from ci-templates' hash-locked requirement file
   (configs/locks/semgrep.txt; every package hash-verified, wheels only)
-  and put it on PATH for later steps.
+  into its own virtual environment and put the semgrep command on PATH for
+  later steps. The job's python3 and pip are not affected.
   Kept for v1.0.x workflows and direct users; ci-templates' own workflows
   since the first release after v1.0.2 install tools with scripts/ci/install-tools.sh instead.
 
@@ -45,21 +46,20 @@ runs:
         SEMGREP_VERSION: ${{ inputs.semgrep-version }}
         LOCK: ${{ steps.lock.outputs.path }}
         LOCKED_VERSION: ${{ steps.lock.outputs.version }}
-      # GITHUB_PATH gets a fixed path only (no external input).
-      run: | # zizmor: ignore[github-env]
+      run: |
+        # shellcheck source=/dev/null
+        . "$GITHUB_ACTION_PATH/../../scripts/ci/lib/tool-venv.sh"
+        # Later steps of the calling job run `semgrep` from PATH; this is
+        # the documented contract of this action.
+        ct_add_path
+        ct_new_venv semgrep
         if [ -z "$SEMGREP_VERSION" ] || [ "$SEMGREP_VERSION" = "$LOCKED_VERSION" ]; then
           # Hashes are verified for cached and downloaded files alike, so a
           # tampered pip cache cannot inject a package.
-          python3 -m pip install --user --ignore-installed --disable-pip-version-check \
-            --require-hashes --only-binary=:all: -r "$LOCK"
+          ct_pip_install semgrep --require-hashes --only-binary=:all: -r "$LOCK"
         else
           echo "::warning::semgrep-version=$SEMGREP_VERSION differs from the locked $LOCKED_VERSION; installing WITHOUT hash checking"
-          python3 -m pip install --user --disable-pip-version-check --only-binary=:all: "semgrep==${SEMGREP_VERSION}"
+          ct_pip_install semgrep --only-binary=:all: "semgrep==${SEMGREP_VERSION}"
         fi
-        # Later steps of the calling job run `semgrep` from PATH; this is
-        # the documented contract of this action.
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        # GITHUB_PATH additions apply from the next step, so extend
-        # PATH for this step's version check as well.
-        export PATH="$HOME/.local/bin:$PATH"
+        ct_link_commands semgrep
         semgrep --version

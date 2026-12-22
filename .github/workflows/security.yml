@@ -112,6 +112,7 @@ jobs:
           fi
           echo "templates-ref=$ref" >> "$GITHUB_OUTPUT"
           echo "ci-templates shared scripts/configs ref: $ref"
+          echo "caller workflow ref: $GITHUB_WORKFLOW_REF"
 
       # Visibility decides whether the language profiles run SAST. The
       # event payload is used when it carries the repository; otherwise
