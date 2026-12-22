@@ -44,6 +44,9 @@ jobs:
       - name: Unit tests (run-semgrep.sh, tool-venv.sh)
         run: python3 scripts/ci/test_shell_scripts.py
 
+      - name: Unit tests (internal_refs.py)
+        run: python3 scripts/release/test_internal_refs.py
+
       - name: Internal ci-templates references (release pinning contract)
         run: python3 scripts/release/internal_refs.py check
 

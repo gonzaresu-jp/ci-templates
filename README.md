@@ -98,8 +98,9 @@ Since the release that introduced this section, everything a pinned
 release fetches from ci-templates at run time — the sibling workflows,
 the shared scripts and configs — comes from that release's own commit,
 so pinning a tag or SHA really pins the whole template. (Releases up to
-v1.0.2 resolved their internal parts through the moving `v1` tag; do not
-pin to those for that reason.) Referencing `@main` is prohibited.
+v1.0.2 resolved their internal parts through the moving `v1` tag; if your
+stub pins one of those, see
+[Moving off v1.0.x](docs/ADOPTION.md#7-moving-off-v10x-re-pinning).) Referencing `@main` is prohibited.
 
 ## Versioning and releases
 

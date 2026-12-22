@@ -15,6 +15,16 @@ release; every tag move (including rollbacks) is recorded here.
   line and commit SHA are kept. If the metadata cannot be removed, the
   report is discarded and recorded as a scan error (Refs #20).
 
+### Added
+
+- `release-check.yml`: every pushed `vX.Y.Z` and `vX` tag is checked for
+  the release form (internal references pinned to the released tree), and
+  `vX.Y.Z` also for its CHANGELOG section. It reports a bad tag but
+  cannot prevent the push. New option `internal_refs.py check --tag`
+  (Refs #19).
+- `docs/ADOPTION.md` section 7: why and how to move a stub off v1.0.x,
+  and what to do about old artifacts (Refs #19).
+
 ### Changed
 
 - Python tools (semgrep, zizmor, ruff) are installed into one virtual
