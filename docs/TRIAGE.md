@@ -23,8 +23,12 @@
     decided;
   - `scan-errors-<job>.txt` when a scanner failed.
 
-  Retention: fast runs 7 days, deep runs 30 days. gitleaks results are
-  redacted: the SARIF says *which rule matched where*, never the secret.
+  Retention: fast runs 7 days, deep runs 30 days. `gitleaks.sarif` says
+  *which rule matched where*, never the secret, and not who committed it:
+  gitleaks' own report also carries the author name, e-mail address,
+  date and full commit message, which ci-templates removes before the
+  file is stored. Rule, file, line and commit SHA are kept; look up the
+  rest with `git show <SHA>`.
 - There is deliberately **no** upload to the GitHub Security tab:
   public repositories get CodeQL alerts there from default setup, and
   the Security tab is a paid gate for private repositories.
@@ -58,7 +62,12 @@ Notes:
 - Deep-run diff: each SARIF file is compared with the file of the same
   name in the artifact of the previous *successful scheduled* run, using
   a fingerprint of rule ID + file + snippet hash (line numbers are not
-  used, so moving code does not create new findings).
+  used, so moving code does not create new findings). Findings with the
+  same fingerprint are **counted**: one before and two now means one new
+  finding. All gitleaks findings of one rule in one file share a
+  fingerprint, because the redacted snippet is always the same. If one
+  finding was fixed and an identical one added since the previous run,
+  the count is unchanged and nothing is shown as new.
 - **No usable baseline → `n/a`, not 0.** The summary's *Notes* say why:
   - `missing`: first deep run, artifact expired (30 days), or a tool was
     newly added — expected;
@@ -89,8 +98,9 @@ Notes:
 ## Scan errors
 
 A *scan error* means a scanner did not complete: it exited with an error
-code, its SARIF file is missing or not valid SARIF, its job failed, or
-the run's artifacts could not be downloaded. Its findings are unknown, so
+code, its SARIF file is missing or not valid SARIF (including a file that
+does not state its results at all), its job failed, or the run's
+artifacts or job results could not be read. Its findings are unknown, so
 the run is **not** clean. With `scan-error: fail` (default) the summary
 job fails in every mode; with `warn` the error is only reported.
 
@@ -101,6 +111,7 @@ Typical causes and what to do:
 | `semgrep: exited with code 2/7` | Registry unreachable, or `semgrep-config-extra` points to a missing/invalid config |
 | `gitleaks: pull request range … is not available` | Checkout problem; re-run the job |
 | `…: produced no X.sarif` / `not valid SARIF` | The tool crashed; check that job's log |
+| `gitleaks: personal metadata could not be removed …` | gitleaks wrote an unexpected report. It is discarded rather than uploaded; the reason is in the hygiene job's log |
 | `job X finished with result 'failure'` | An install step failed (e.g. a checksum mismatch — treat as a supply-chain alarm, do not bypass) |
 
 In v1.0.x, all of these were silently treated as "0 findings".

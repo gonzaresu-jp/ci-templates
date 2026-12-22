@@ -81,7 +81,8 @@ Every scanner is installed from a pinned version with an integrity check
 (SHA-256 for release binaries, hash-locked `pip` installs for Python
 tools), and nothing builds or runs the caller's code. Results are kept as
 artifacts `security-sarif-<job>-<sha>` (7 days for fast runs, 30 days for
-deep runs). How "new" is decided per tool and mode: [`docs/TRIAGE.md`](docs/TRIAGE.md).
+deep runs); gitleaks' report is stored without secret values and without
+commit author data or messages. How "new" is decided per tool and mode: [`docs/TRIAGE.md`](docs/TRIAGE.md).
 
 ## Pinning
 

@@ -6,6 +6,26 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [Unreleased]
 
+### Security
+
+- `gitleaks.sarif` no longer contains commit metadata. gitleaks adds the
+  author name, e-mail address, date and full commit message to every
+  finding, and `--redact` does not cover them, so a commit message that
+  repeated a secret was stored unredacted in the artifact. Rule, file,
+  line and commit SHA are kept. If the metadata cannot be removed, the
+  report is discarded and recorded as a scan error (Refs #20).
+
+### Fixed
+
+- Deep runs count findings with the same fingerprint instead of treating
+  every further one as existing. This mainly affected gitleaks: a second
+  secret of the same rule in the same file was never shown as new. Also
+  applies to `actions/sarif-baseline` (Refs #20).
+- SARIF files, actionlint output, new-findings reports and job results
+  with an unexpected structure are reported as scan errors instead of
+  crashing the job or counting as 0 findings. This includes a SARIF run
+  whose `results` is absent or null (Refs #20).
+
 ## [1.1.1] - 2026-12-21
 
 ### Security
