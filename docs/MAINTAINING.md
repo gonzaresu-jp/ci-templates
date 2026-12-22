@@ -10,7 +10,7 @@ release this repository. Callers do not need this file.
 | `.github/workflows/security.yml` | Entry reusable workflow (the only file callers reference) | callers |
 | `.github/workflows/security-{js-ts,csharp,java,python}.yml`, `hygiene.yml`, `deps.yml` | Jobs called by `security.yml` via `./` | `security.yml` (same commit) |
 | `.github/workflows/selftest.yml` | This repository's own CI | this repository |
-| `scripts/ci/` | `install-tools.sh`, `results.py` (result checks, collect, summary), `fetch-baseline.sh`; `test_results.py` (unit tests) | the jobs, fetched at `templates-ref` |
+| `scripts/ci/` | `install-tools.sh` (with `lib/tool-venv.sh`, shared with `actions/setup-semgrep`), `results.py` (result checks, collect, summary), `fetch-baseline.sh`; `test_results.py` (unit tests) | the jobs, fetched at `templates-ref` |
 | `scripts/release/internal_refs.py` | Checks / pins the internal reference (see below) | maintainers, selftest |
 | `scripts/maint/` | `check-tool-pins.py`, `lock-python-tools.sh` | maintainers, selftest |
 | `configs/` | Shared scanner configs, tool registry (`requirements.txt`), hash locks (`locks/`), binary pins (`tools/binaries.lock`), caller templates | the jobs, fetched at `templates-ref` |
@@ -114,6 +114,15 @@ registry and a lock disagree, when `binaries.lock` is malformed, or when
 a workflow/action hard-codes a tool version or a release download URL.
 All installs go through `scripts/ci/install-tools.sh` (or the
 `setup-semgrep` action, which reads the same lock).
+
+Python tools are installed into one virtual environment per tool under
+`$RUNNER_TEMP`, not with `pip install --user`, so they do not depend on
+whether the runner's Python accepts such installs (PEP 668). Only the
+tools' own commands are linked into the directory that goes on `PATH`.
+Never put an environment's `bin` directory on `PATH`: it would replace
+`python3` and `pip` for all later steps, and v1.0.x workflows run
+`pip install --user` after `setup-semgrep@v1`. If an environment cannot
+be created, the install fails; there is no fallback.
 
 ### Dependabot pip PR
 

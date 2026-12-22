@@ -15,6 +15,17 @@ release; every tag move (including rollbacks) is recorded here.
   line and commit SHA are kept. If the metadata cannot be removed, the
   report is discarded and recorded as a scan error (Refs #20).
 
+### Changed
+
+- Python tools (semgrep, zizmor, ruff) are installed into one virtual
+  environment per tool instead of with `pip install --user`, so they no
+  longer depend on the runner's Python accepting such installs (PEP 668).
+  Hash checking and wheels-only are unchanged. `actions/setup-semgrep`
+  does the same; its inputs and the `semgrep` command on `PATH` are
+  unchanged, but the `semgrep` Python package can no longer be imported
+  from the job's own `python3`, and `~/.local/bin` is no longer added to
+  `PATH` (Refs #21).
+
 ### Fixed
 
 - Deep runs count findings with the same fingerprint instead of treating
