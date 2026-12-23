@@ -6,6 +6,8 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-23
+
 ### Security
 
 - `gitleaks.sarif` no longer contains commit metadata. gitleaks adds the

@@ -40,7 +40,7 @@ on:
           configs from; set by security.yml.
         type: string
         required: false
-        default: 'v1' # ci-templates:release-ref
+        default: '402a3afb65b522a718e174c1e4949059ab1cfd49' # ci-templates:release-ref
       runs-on:
         description: >-
           Internal. Runner label for this job; set by security.yml from its
