@@ -83,6 +83,33 @@ change to them needs an owner's review:
 The `paths-ignore` and `semgrep-config-extra` inputs live in the stub
 under `.github/workflows/`, which the first line covers.
 
+## Choosing the runner (self-hosted)
+
+Every job runs on `ubuntu-latest` by default. To run them on another
+runner, either pass the `runs-on` input in the stub or set the
+repository variable `CI_RUNS_ON` in the caller repository (the input
+wins when both are set). One label only; label sets are not supported.
+
+```yaml
+    with:
+      runs-on: my-self-hosted-label
+```
+
+Deleting the variable (or the input) returns the jobs to
+`ubuntu-latest`.
+
+Self-hosted notes:
+
+- The jobs check out the scanned repository and run pinned scanner
+  binaries and Python tools on the runner; they never build or execute
+  the scanned code. Still, treat the runner as exposed to untrusted
+  input on pull requests: use an ephemeral or otherwise isolated
+  runner, and do not register a self-hosted runner on a public
+  repository.
+- The runner needs `git`, `python3` with the `venv` module, and
+  network access to fetch ci-templates and the pinned tools, like a
+  GitHub-hosted Ubuntu runner.
+
 ## 4. First runs
 
 1. Open a small pull request and confirm the `security` workflow

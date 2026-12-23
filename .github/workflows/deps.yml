@@ -29,6 +29,13 @@ on:
         type: string
         required: false
         default: 'v1' # ci-templates:release-ref
+      runs-on:
+        description: >-
+          Internal. Runner label for this job; set by security.yml from its
+          runs-on input or the caller repository variable CI_RUNS_ON.
+        type: string
+        required: false
+        default: ubuntu-latest
     outputs:
       status:
         description: Always "ran"
@@ -49,7 +56,7 @@ permissions:
 jobs:
   deps:
     name: deps
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs-on }}
     outputs:
       status: ${{ steps.collect.outputs.status }}
       total: ${{ steps.collect.outputs.total }}
