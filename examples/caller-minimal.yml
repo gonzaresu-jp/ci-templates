@@ -17,5 +17,6 @@ jobs:
     with:
       profile: auto
       fail-on: none
+      # runs-on: my-self-hosted-label  # optional; or set the CI_RUNS_ON repository variable
     permissions:
       contents: read

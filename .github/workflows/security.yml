@@ -66,13 +66,23 @@ on:
         required: false
         default: fail
 
+      runs-on:
+        description: >-
+          Runner label for every job of this workflow (for example a
+          self-hosted runner label). Empty = the caller repository
+          variable CI_RUNS_ON when set, otherwise ubuntu-latest. A single
+          label only; label sets are not supported.
+        type: string
+        required: false
+        default: ''
+
 permissions:
   contents: read
 
 jobs:
   detect:
     name: detect
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs-on || vars.CI_RUNS_ON || 'ubuntu-latest' }}
     outputs:
       profiles: ${{ steps.detect.outputs.profiles }}
       visibility: ${{ steps.visibility.outputs.visibility }}
@@ -219,6 +229,7 @@ jobs:
     with:
       mode: ${{ needs.detect.outputs.mode }}
       templates-ref: ${{ needs.detect.outputs.templates-ref }}
+      runs-on: ${{ inputs.runs-on || vars.CI_RUNS_ON || 'ubuntu-latest' }}
     permissions:
       contents: read
 
@@ -233,6 +244,7 @@ jobs:
       paths-ignore: ${{ needs.detect.outputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
       templates-ref: ${{ needs.detect.outputs.templates-ref }}
+      runs-on: ${{ inputs.runs-on || vars.CI_RUNS_ON || 'ubuntu-latest' }}
     permissions:
       contents: read
 
@@ -247,6 +259,7 @@ jobs:
       paths-ignore: ${{ needs.detect.outputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
       templates-ref: ${{ needs.detect.outputs.templates-ref }}
+      runs-on: ${{ inputs.runs-on || vars.CI_RUNS_ON || 'ubuntu-latest' }}
     permissions:
       contents: read
 
@@ -261,6 +274,7 @@ jobs:
       paths-ignore: ${{ needs.detect.outputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
       templates-ref: ${{ needs.detect.outputs.templates-ref }}
+      runs-on: ${{ inputs.runs-on || vars.CI_RUNS_ON || 'ubuntu-latest' }}
     permissions:
       contents: read
 
@@ -275,6 +289,7 @@ jobs:
       paths-ignore: ${{ needs.detect.outputs.paths-ignore }}
       semgrep-config-extra: ${{ inputs.semgrep-config-extra }}
       templates-ref: ${{ needs.detect.outputs.templates-ref }}
+      runs-on: ${{ inputs.runs-on || vars.CI_RUNS_ON || 'ubuntu-latest' }}
     permissions:
       contents: read
 
@@ -286,6 +301,7 @@ jobs:
     with:
       mode: ${{ needs.detect.outputs.mode }}
       templates-ref: ${{ needs.detect.outputs.templates-ref }}
+      runs-on: ${{ inputs.runs-on || vars.CI_RUNS_ON || 'ubuntu-latest' }}
     permissions:
       contents: read
 
@@ -293,7 +309,7 @@ jobs:
     name: summary
     needs: [detect, hygiene, js-ts, csharp, java, python, deps]
     if: always() && needs.detect.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs-on || vars.CI_RUNS_ON || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:

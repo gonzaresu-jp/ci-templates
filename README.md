@@ -58,6 +58,7 @@ No secrets are required anywhere, and `pull_request_target` is never used.
 | `paths-ignore` | (empty) | comma-separated paths/globs, e.g. `dist,generated/**` | Applied to Semgrep (`--exclude`), ruff (`--extend-exclude`) and DevSkim (ignore globs). **Not** applied to gitleaks, zizmor, actionlint or OSV-Scanner. Spaces around commas are trimmed; an item containing a space is ignored and reported. |
 | `semgrep-config-extra` | (empty) | ONE Semgrep config: registry pack (`p/secrets`), URL, or path in your repository | Passed to every enabled language profile. Not comma-split. See `configs/semgrep/README.md` for the trade-offs. |
 | `scan-error` | `fail` | `fail`, `warn` | A scanner that errors, crashes or writes no/invalid SARIF is a *scan error*: its findings are unknown. `fail` fails the run (in every mode); `warn` only reports it. Use `warn` temporarily, e.g. during a registry outage. |
+| `runs-on` | (empty) | one runner label | Runner label for every job. Empty = the caller repository variable `CI_RUNS_ON` when set, otherwise `ubuntu-latest`. Set it (or the variable) to a self-hosted runner label to run the scans there; see `docs/ADOPTION.md`. |
 
 ## How it works
 

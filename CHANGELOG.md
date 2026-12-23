@@ -17,6 +17,12 @@ release; every tag move (including rollbacks) is recorded here.
 
 ### Added
 
+- `runs-on` input on `security.yml`: one runner label for every job.
+  Empty (the default) uses the caller repository variable `CI_RUNS_ON`
+  when set and `ubuntu-latest` otherwise, so existing callers are
+  unchanged unless they set the variable. This lets a caller run the
+  scans on a self-hosted runner; see `docs/ADOPTION.md`.
+
 - `release-check.yml`: every pushed `vX.Y.Z` and `vX` tag is checked for
   the release form (internal references pinned to the released tree), and
   `vX.Y.Z` also for its CHANGELOG section. It reports a bad tag but

@@ -83,6 +83,43 @@ change to them needs an owner's review:
 The `paths-ignore` and `semgrep-config-extra` inputs live in the stub
 under `.github/workflows/`, which the first line covers.
 
+## Choosing the runner (self-hosted)
+
+Every job runs on `ubuntu-latest` by default. To run them on another
+runner, either pass the `runs-on` input in the stub or set the
+repository variable `CI_RUNS_ON` in the caller repository (the input
+wins when both are set). One label only; label sets are not supported.
+
+```yaml
+    with:
+      runs-on: my-self-hosted-label
+```
+
+Deleting both the input and the variable returns the jobs to
+`ubuntu-latest`; deleting only the input falls back to the variable.
+
+Self-hosted notes:
+
+- The jobs check out the scanned repository and run pinned scanner
+  binaries and Python tools on the runner; they never build or execute
+  the scanned code. Still, treat the runner as exposed to untrusted
+  input on pull requests: use an ephemeral or otherwise isolated
+  runner, and do not register a self-hosted runner on a public
+  repository.
+- The variable is not a gate. On a `pull_request` from a fork, the stub
+  comes from the pull request itself, so its author can set the
+  `runs-on` input to any label your runner group allows and send the
+  jobs to that runner. The actual controls are on the GitHub side:
+  restrict the runner group to the repositories that should use it,
+  require approval before workflows run for fork pull requests, or use
+  ephemeral runners.
+- A label with no online runner leaves the jobs queued (and the run
+  without a summary) until a runner with that label appears or the run
+  is cancelled.
+- The runner needs `git`, `python3` with the `venv` module, and
+  network access to fetch ci-templates and the pinned tools, like a
+  GitHub-hosted Ubuntu runner.
+
 ## 4. First runs
 
 1. Open a small pull request and confirm the `security` workflow
