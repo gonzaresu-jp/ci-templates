@@ -6,6 +6,8 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-23
+
 ### Security
 
 - `gitleaks.sarif` no longer contains commit metadata. gitleaks adds the
@@ -65,6 +67,10 @@ release; every tag move (including rollbacks) is recorded here.
   installs; GitHub-hosted Ubuntu runners have it.
 - Deep runs and `actions/sarif-baseline` can report more new findings than
   before for the same results, because duplicates are now counted.
+
+### Tag moves
+
+- `v1` moved from `v1.1.1` (679b49b) to `v1.2.0` (eeb306c) on 2026-12-23.
 
 ## [1.1.1] - 2026-12-21
 
