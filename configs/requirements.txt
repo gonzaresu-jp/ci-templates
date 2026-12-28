@@ -8,4 +8,4 @@
 # the locks; selftest fails while a lock disagrees with this file.
 semgrep==1.189.0
 zizmor==1.33.1
-ruff==0.17.7
+ruff==0.17.8
