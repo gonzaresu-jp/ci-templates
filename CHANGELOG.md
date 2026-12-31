@@ -6,6 +6,10 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [Unreleased]
 
+### Changed
+
+- Semgrep 1.189.0 → 1.190.0, with its hash lock regenerated (#30, Refs #21).
+
 ## [1.2.0] - 2026-12-23
 
 ### Security
