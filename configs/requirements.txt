@@ -6,6 +6,6 @@
 # `pip install --require-hashes --only-binary=:all:`.
 # After changing a pin here (by hand or via a Dependabot PR), regenerate
 # the locks; selftest fails while a lock disagrees with this file.
-semgrep==1.189.0
+semgrep==1.190.0
 zizmor==1.33.1
 ruff==0.17.7
