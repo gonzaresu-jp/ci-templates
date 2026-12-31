@@ -6,6 +6,10 @@ release; every tag move (including rollbacks) is recorded here.
 
 ## [Unreleased]
 
+### Changed
+
+- ruff 0.17.7 → 0.17.8, with its hash lock regenerated (#29, Refs #21).
+
 ## [1.2.0] - 2026-12-23
 
 ### Security
